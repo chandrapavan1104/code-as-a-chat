@@ -67,6 +67,21 @@ class FakeTradeApi extends GajalaApi {
     return {...ticket(id: id), 'status': 'filled'};
   }
 
+  Map<String, dynamic>? buyResult;
+  Object? buyError;
+  String? boughtWithKey;
+
+  @override
+  Future<Map<String, dynamic>> tradeBuy(String symbol, double amountUsd,
+      {required String deviceKey}) async {
+    calls.add('buy $symbol ${amountUsd.toStringAsFixed(0)}');
+    boughtWithKey = deviceKey;
+    if (buyError != null) throw buyError!;
+    final t = buyResult ?? {...ticket(id: 9), 'symbol': symbol, 'notional_usd': 19.0};
+    if (t['status'] == 'proposed') open = [...open, Map<String, dynamic>.from(t)];
+    return Map<String, dynamic>.from(t);
+  }
+
   @override
   Future<Map<String, dynamic>> tradeReject(int id) async {
     calls.add('reject $id');
@@ -290,6 +305,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Needs your decision (2)'), findsOneWidget);
+  });
+
+  testWidgets('Buy: pick an amount, then the usual approve sheet opens', (tester) async {
+    final api = FakeTradeApi()..open = [];
+    await pump(tester, api);
+    expect(find.byKey(const ValueKey('buy-NEWW')), findsNothing);   // not confirmed yet
+    await tester.tap(find.byKey(const ValueKey('buy-ABCD')));
+    await tester.pumpAndSettle();
+    expect(find.text('Buy ABCD'), findsOneWidget);
+    expect(find.textContaining('nothing is bought until you approve'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('amount-25')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('buy-continue')));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['buy ABCD 25']);
+    expect(api.boughtWithKey, 'k' * 43);
+    expect(find.byType(BottomSheet), findsOneWidget);                  // ticket sheet
+    expect(find.descendant(of: find.byType(BottomSheet),
+        matching: find.byKey(const ValueKey('approve-9'))), findsOneWidget);
+    expect(api.calls.where((c) => c.startsWith('approve')), isEmpty);  // nothing approved
+    await tester.tap(find.byKey(const ValueKey('approve-9')).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-approve')));
+    await tester.pumpAndSettle();
+    expect(api.calls.last, 'approve 9');
+  });
+
+  testWidgets('Buy refused by the rules says why', (tester) async {
+    final api = FakeTradeApi()
+      ..buyResult = {...ticket(id: 10, status: 'rejected'),
+                     'gate_notes': 'would leave cash under the 20% floor'};
+    await pump(tester, api);
+    await tester.tap(find.byKey(const ValueKey('buy-ABCD')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('buy-continue')));
+    await tester.pumpAndSettle();
+    expect(find.text('Not allowed right now'), findsOneWidget);
+    expect(find.text('would leave cash under the 20% floor'), findsOneWidget);
+  });
+
+  testWidgets('Remove OK moved into the menu', (tester) async {
+    final api = FakeTradeApi();
+    await pump(tester, api);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove OK'));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['unconfirm ABCD']);
   });
 
   test('order summary is plain and honest about whole shares', () {
