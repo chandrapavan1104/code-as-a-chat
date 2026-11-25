@@ -4,10 +4,12 @@
 the rest are the owner's controls: decide a ticket, confirm a watchlist name,
 pause/resume, and read the research project's memos and reports.
 
-There is no endpoint that creates a ticket: proposals enter only through the
-runner's ingest of the research project's outbox. Approving a LIVE ticket also
-needs the paired phone's key (`X-Shell-Device`), because the shared API token
-can start a coding run that writes a proposal file.
+Tickets enter two ways: the runner's ingest of the research project's outbox,
+and `POST /trade/buy`, the owner's own buy from the paired phone. That route
+needs the phone's key (`X-Shell-Device`) as well as the API token, and the
+ticket it creates goes through the same gate and, in live mode, the same
+approval as any other. Approving a LIVE ticket also needs the phone's key,
+because the shared API token can start a coding run that writes a proposal file.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
 
 from server import config
 from server.db import shell_store, trading_store as store
@@ -154,6 +157,29 @@ def trade_unconfirm(symbol: str):
     symbol = symbol.strip().upper()
     store.unconfirm_watchlist(symbol, actor="app")
     return {"symbol": symbol, "confirmed": False}
+
+
+class BuyRequest(BaseModel):
+    symbol: str
+    amount_usd: float
+
+
+@router.post("/trade/buy")
+async def trade_buy(req: BuyRequest, x_shell_device: str | None = Header(default=None)):
+    """The owner's own buy of a confirmed watchlist name. Creates a ticket (or a
+    refused one, with the rules it breaks); it does not place an order."""
+    if not owner_device(x_shell_device):
+        raise HTTPException(403, "Buys can only be started from your paired Gajala phone.")
+    try:
+        ticket = await desk.owner_buy(req.symbol, req.amount_usd, source="owner:app",
+                                      notify=False)
+    except desk.DeskDisabled as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except desk.BuyRefused as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"ticket": _view(ticket)}
 
 
 @router.post("/trade/pause")

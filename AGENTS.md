@@ -59,6 +59,16 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
+**Owner Buy button (November 24).** Library → Trading shows Buy on each
+confirmed, research-eligible name (Remove OK moved to its ⋮ menu); chat has
+`/trade buy <SYMBOL> <dollars>`. The Mac prices the amount at the live ask into
+whole shares and creates an ordinary ticket through the same gate (caps, cash
+floor, mood ceiling, confirmation); the Approve sheet opens next, and live
+orders still need the fingerprint + paired-phone key. `POST /api/trade/buy`
+requires the paired phone's key. The shell agent still cannot reach trading.
+10 server + 3 app tests; 556 server and 230 Flutter tests pass (the known
+`test_notification_reply_approves_through_the_api` failure predates this).
+
 **Widget, Terminal, and phone file transfer (November 19).** Mac Lock and
 Wake use explicit background widget actions; only Ask and Brain dump open the
 app. Codaur has compact rows and separate stale indicators. Terminal keeps
@@ -650,6 +660,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-11-24 — **Buy button for the owner.** Trades could only start from
+  research proposals; the owner can now pick a confirmed name and an amount.
+  Same gate and approval as any ticket; nothing is ordered until Approve.
 
 - **November 19** — Fixed Mac widget routing and compacted Codaur. Added fixed
   Terminal Enter with private code paste and authenticated phone-to-Mac files.

@@ -196,6 +196,67 @@ Future<void> showTicketSheet(BuildContext context, WidgetRef ref, int ticketId) 
   );
 }
 
+/// How much to spend on [symbol]. Returns dollars, or null if cancelled.
+Future<double?> showBuySheet(BuildContext context, String symbol,
+    {required double cap, required bool live}) {
+  final presets = <double>{for (final a in [10.0, 15.0, 20.0, 25.0]) if (a <= cap) a, cap}
+      .toList()
+    ..sort();
+  var amount = presets.length > 1 ? presets[presets.length - 2] : presets.last;
+  return showModalBottomSheet<double>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: StatefulBuilder(
+          builder: (ctx, setSheet) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Flexible(
+                  child: Text('Buy $symbol',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(width: 8),
+                _ModeChip(live ? 'live' : 'paper', small: true),
+              ]),
+              const SizedBox(height: 6),
+              Text('Spend up to', style: TextStyle(color: ctx.pal.textDim)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final a in presets)
+                  ChoiceChip(
+                    key: ValueKey('amount-${a.toStringAsFixed(0)}'),
+                    label: Text(money(a)),
+                    selected: amount == a,
+                    onSelected: (_) => setSheet(() => amount = a),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              Text(
+                'Whole shares only, at up to the current asking price. Next you will see '
+                'the exact order${live ? ' and approve it with your fingerprint' : ''}; '
+                'nothing is bought until you approve. Getting the price can take up to a minute.',
+                style: TextStyle(fontSize: 13, color: ctx.pal.textDim),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                key: const ValueKey('buy-continue'),
+                onPressed: () => Navigator.pop(ctx, amount),
+                child: Text('Get price · up to ${money(amount)}'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 void openTradeDoc(BuildContext context, String path) {
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => TradeDocScreen(path: path)));
 }
@@ -572,7 +633,7 @@ class _TradingScreenState extends ConsumerState<TradingScreen> with WidgetsBindi
       ..sort((a, b) => _rank(a).compareTo(_rank(b)));
     return _section(
       'Watchlist',
-      subtitle: 'Research picks names; a name can only be bought after you confirm it.',
+      subtitle: 'Research picks names; confirm one to make it buyable, then tap Buy.',
       [
         if (names.isEmpty)
           Text('Empty until the weekly research screen runs.',
@@ -605,18 +666,88 @@ class _TradingScreenState extends ConsumerState<TradingScreen> with WidgetsBindi
         trailing: !eligible
             ? (memo.isEmpty ? null : const Icon(Icons.description_outlined, size: 20))
             : confirmed
-                ? TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _act(() => _call((api) => api.tradeConfirm(symbol, false))),
-                    child: const Text('Remove OK'),
-                  )
+                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    FilledButton(
+                      key: ValueKey('buy-$symbol'),
+                      onPressed: _busy ? null : () => _buy(symbol),
+                      child: const Text('Buy'),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'More',
+                      enabled: !_busy,
+                      onSelected: (_) =>
+                          _act(() => _call((api) => api.tradeConfirm(symbol, false))),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'unconfirm', child: Text('Remove OK')),
+                      ],
+                    ),
+                  ])
                 : FilledButton.tonal(
                     onPressed: _busy ? null : () => _confirmName(symbol, memo),
                     child: const Text('Confirm'),
                   ),
       ),
     );
+  }
+
+  /// Buy button: pick an amount, the Mac prices it into a ticket, and the
+  /// usual Approve sheet opens (fingerprint for live). Nothing is ordered
+  /// until Approve.
+  Future<void> _buy(String symbol) async {
+    final d = _data;
+    if (d == null || _busy) return;
+    final cap = ((d['limits'] as Map?)?['max_order_usd'] as num?)?.toDouble() ?? 25;
+    final amount = await showBuySheet(context, symbol, cap: cap, live: d['mode'] == 'live');
+    if (amount == null || !mounted) return;
+    final api = ref.read(apiProvider)!;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(minutes: 3),
+      content: Row(children: [
+        const SizedBox(
+            width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        const SizedBox(width: 12),
+        Expanded(child: Text('Getting a live price for $symbol…')),
+      ]),
+    ));
+    Map? ticket;
+    try {
+      ticket = await api.tradeBuy(symbol, amount, deviceKey: await tradeDeviceKey());
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text("Couldn't buy $symbol"),
+            content: Text(detailOf(e)),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (ticket == null || !mounted) return;
+    messenger.hideCurrentSnackBar();
+    await _load();
+    if (!mounted) return;
+    if (ticket['status'] == 'proposed') {
+      await showTicketSheet(context, ref, ticket['id'] as int);
+      if (mounted) await _load(refresh: true);
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Not allowed right now'),
+          content: Text((ticket!['gate_notes'] ?? '').toString().isEmpty
+              ? 'The ticket is ${ticket['status']}.'
+              : ticket['gate_notes'].toString()),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+    }
   }
 
   Future<void> _confirmName(String symbol, String memo) async {

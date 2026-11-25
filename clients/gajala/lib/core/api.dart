@@ -442,6 +442,17 @@ class GajalaApi {
         options: deviceKey == null ? null : _shell(deviceKey),
       )).data['ticket']);
 
+  /// The owner's own buy: the Mac prices it (a live quote can take a minute)
+  /// and creates a ticket — `proposed` to approve next, or `rejected` with the
+  /// rule it breaks. Nothing is ordered here. Needs the paired phone's key.
+  Future<Map<String, dynamic>> tradeBuy(String symbol, double amountUsd,
+          {required String deviceKey}) async =>
+      Map<String, dynamic>.from((await _dio.post(
+        '/api/trade/buy',
+        data: {'symbol': symbol, 'amount_usd': amountUsd},
+        options: _shell(deviceKey),
+      )).data['ticket']);
+
   Future<Map<String, dynamic>> tradeReject(int id) async =>
       Map<String, dynamic>.from((await _dio.post('/api/trade/tickets/$id/reject')).data['ticket']);
 

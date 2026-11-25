@@ -4,6 +4,9 @@ Subcommands (passed via prompt):
   status            account, limits, mood, pause state
   list [all]        tickets waiting for a decision (or the latest 20)
   show <id>         one ticket with its full history
+  buy <SYM> <$>     your own buy of a confirmed name, up to that many dollars:
+                    becomes an ordinary ticket (same rules; live ones are still
+                    approved from the paired phone)
   approve <id>      approve and submit a ticket (paper mode only; live orders are
                     approved from the paired Gajala phone)
   reject <id>       turn a ticket down
@@ -61,7 +64,8 @@ def _ticket_id(arg: str) -> int | None:
 class TradeSkill(Skill):
     name = "trade"
     description = "Trading desk: review, approve or reject order tickets"
-    help_line = "/trade status | list | show <id> | approve <id> | reject <id> | pause | resume"
+    help_line = ("/trade status | list | show <id> | buy <SYMBOL> <dollars> | approve <id> | "
+                 "reject <id> | watchlist [confirm <SYMBOL>] | pause | resume")
     expose_to_agent = False      # explicit owner command only; see module docstring
     final_output = True
 
@@ -102,6 +106,23 @@ class TradeSkill(Skill):
                         "/trade watchlist confirm):\n" + "\n".join(
                             f"  {s:<6} {label(s, e['status']):<11} {e['memo']}".rstrip()
                             for s, e in names.items()))
+            if sub == "buy":
+                words = arg.replace("$", " ").split()
+                if len(words) != 2:
+                    return "Usage: /trade buy <SYMBOL> <dollars>, e.g. /trade buy SBH 20"
+                try:
+                    amount = float(words[1])
+                except ValueError:
+                    return "Usage: /trade buy <SYMBOL> <dollars>, e.g. /trade buy SBH 20"
+                ticket = await desk.owner_buy(words[0], amount, source=f"owner:{actor}")
+                if ticket["status"] == "rejected":
+                    return f"Not allowed: {ticket['gate_notes']}"
+                if ticket["status"] != "proposed":
+                    return _line(ticket)
+                how = ("Approve it in Gajala (Library → Trading, or the alert)."
+                       if ticket["mode"] == "live"
+                       else f"Approve it in Gajala or with /trade approve {ticket['id']}.")
+                return f"{_line(ticket)}\n{ticket['reason']}\n{how}"
             if sub in ("pause", "resume"):
                 (desk.pause if sub == "pause" else desk.resume)(actor)
                 return ("Trading paused. No ticket can be approved until /trade resume."

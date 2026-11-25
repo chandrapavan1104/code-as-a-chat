@@ -192,8 +192,10 @@ async def _notify(kind: str, ticket: dict, body: str, *, needs_response: bool = 
         log.warning("trade notification failed: %s", exc)
 
 
-async def propose(raw: dict, *, source: str = "") -> dict:
-    """Run a proposal through the gate and store the outcome as a ticket."""
+async def propose(raw: dict, *, source: str = "", notify: bool = True) -> dict:
+    """Run a proposal through the gate and store the outcome as a ticket.
+    `notify=False` skips the "new ticket" push when the owner is already
+    looking at it (a buy started from the app opens its ticket directly)."""
     _require_enabled()
     proposal, extras = _parse(raw)
     current = mode()
@@ -214,8 +216,62 @@ async def propose(raw: dict, *, source: str = "") -> dict:
         ticket["reason"], f"Thesis: {ticket['thesis_ref']}" if ticket["thesis_ref"] else "",
         "Tap to review it in Gajala (Approve / Reject)"
         + ("" if ticket["mode"] == "live" else f", or /trade approve {ticket['id']}")) if x)
-    await _notify("ticket", ticket, body, needs_response=True)
+    if notify:
+        await _notify("ticket", ticket, body, needs_response=True)
     return ticket
+
+
+class BuyRefused(ValueError):
+    """An owner buy that cannot even become a ticket (no price, under one share)."""
+
+
+def _cents_up(x: float) -> float:
+    return math.ceil(round(x * 100, 6)) / 100
+
+
+async def owner_buy(symbol: str, amount_usd: float, *, source: str = "owner",
+                    notify: bool = True) -> dict:
+    """The owner's own buy: turn "spend up to $X on SYMBOL" into an ordinary
+    proposal. It goes through exactly the same gate as a research proposal
+    (confirmed watchlist name, per-order/daily caps, cash floor, mood ceiling)
+    and, in live mode, still needs the owner's approval from the paired phone.
+
+    Live orders are whole shares, so the ticket is sized to the most whole
+    shares the amount buys at the current ask; its notional is that exact cost,
+    so the ticket shows what will actually be spent."""
+    _require_enabled()
+    symbol = str(symbol or "").strip().upper()
+    if not risk._SYMBOL.match(symbol):
+        raise BuyRefused(f"'{symbol}' is not a plain stock ticker")
+    try:
+        amount = float(amount_usd)
+    except (TypeError, ValueError):
+        raise BuyRefused("the amount must be a number of dollars") from None
+    if not (math.isfinite(amount) and amount > 0):
+        raise BuyRefused("the amount must be a positive number of dollars")
+    cap = limits().max_order_usd
+    if amount > cap:
+        raise BuyRefused(f"${amount:.2f} is over the ${cap:.2f} per-order cap")
+    entry = store.watchlist().get(symbol)
+    if not entry or entry["status"] != "ELIGIBLE":
+        raise BuyRefused(f"{symbol} is not a buy-eligible name on the research watchlist")
+    if symbol not in store.confirmed_watchlist():
+        raise BuyRefused(f"confirm {symbol} on the watchlist first")
+    quote = await _data.quote(symbol)
+    if quote is None or not (quote.ask > 0 and quote.bid > 0 and quote.last > 0):
+        raise BuyRefused(f"could not get a live price for {symbol}; try again in a minute "
+                         "(prices are only quoted while the market data is reachable)")
+    limit = _cents_up(quote.ask)
+    shares = math.floor(amount / limit + 1e-9)
+    if shares < 1:
+        raise BuyRefused(f"one share of {symbol} costs about ${limit:.2f}, more than ${amount:.2f}")
+    notional = round(shares * limit, 2)
+    return await propose({
+        "symbol": symbol, "side": "buy", "notional_usd": notional, "limit_price": limit,
+        "thesis_ref": entry.get("memo") or "",
+        "reason": f"Your buy: {shares} share{'s' if shares != 1 else ''} at up to "
+                  f"${limit:.2f} (ask ${quote.ask:.2f}).",
+    }, source=source, notify=notify)
 
 
 # ── decisions ─────────────────────────────────────────────────────────────────
