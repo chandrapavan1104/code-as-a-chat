@@ -1,0 +1,79 @@
+"""One-shot routing decisions through the user's Codex CLI login."""
+import asyncio
+import json
+import os
+import signal
+import tempfile
+from pathlib import Path
+
+from server import config, run_usage, usage_limits
+
+
+def _error(detail: str) -> RuntimeError:
+    # CLI output can contain prompt fragments. Only expose a failure category.
+    text = detail.lower()
+    if usage_limits.is_usage_limit(text) or "quota" in text or "429" in text:
+        return RuntimeError("Codex routing quota or rate limit reached")
+    if any(word in text for word in ("401", "oauth", "authentication", "login", "log in", "sign in")):
+        return RuntimeError("Codex CLI authentication failed")
+    if "model" in text and any(word in text for word in ("unsupported", "not supported", "not found", "unavailable")):
+        return RuntimeError("Configured Codex routing model unavailable")
+    return RuntimeError("Codex CLI routing request failed")
+
+
+def _reply(stdout: bytes, stderr: bytes, exit_code: int, model: str) -> str:
+    answer = ""
+    completed = False
+    error = ""
+    failed = False
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        kind = event.get("type")
+        if kind == "item.completed":
+            item = event.get("item") or {}
+            if item.get("type") == "agent_message":
+                answer = (item.get("text") or "").strip()
+        elif kind == "turn.completed":
+            completed = True
+            usage = event.get("usage") or {}
+            run_usage.add("router", model, input_tokens=usage.get("input_tokens", 0),
+                          output_tokens=usage.get("output_tokens", 0))
+        elif kind in ("error", "turn.failed"):
+            error = str(event.get("message") or event.get("error") or "")
+            failed |= kind == "turn.failed"
+    if exit_code or failed or not completed or not answer:
+        raise _error(error or stderr.decode(errors="replace"))
+    return answer
+
+
+async def decide(system_prompt: str, message: str, timeout: int) -> str:
+    model = config.CODEX_SHELL_MODEL
+    with tempfile.TemporaryDirectory(prefix="gajala-router-") as scratch:
+        instructions = Path(scratch) / "instructions.txt"
+        instructions.write_text(system_prompt, encoding="utf-8")
+        cmd = ["codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+               "--sandbox", "read-only", "--json", "--model", model,
+               "-c", f"model_instructions_file={json.dumps(str(instructions))}",
+               "-c", 'model_reasoning_effort="low"', "-c", 'web_search="disabled"',
+               "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+               "--enable", "skip_host_skill_discovery"]
+        for feature in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent",
+                        "browser_use", "image_generation"):
+            cmd.extend(("--disable", feature))
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, "-", cwd=scratch, start_new_session=True, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(message.encode()), timeout)
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            if isinstance(exc, TimeoutError):
+                raise TimeoutError(f"Codex routing call timed out after {timeout}s") from exc
+            raise
+        return _reply(stdout, stderr, proc.returncode, model)

@@ -1,15 +1,15 @@
 """
-The shell skill — an agent loop powered by Haiku.
+The shell skill — a model-routed agent loop.
 
 Each user turn becomes up to STEP_BUDGET productive rounds:
-  1. Haiku reads: recent memory + user msg + scratchpad of tool calls so far
-  2. Haiku outputs either {"action":"call", ...} or {"action":"done", ...}
+  1. The router reads: recent memory + user msg + scratchpad of tool calls so far
+  2. The router outputs either {"action":"call", ...} or {"action":"done", ...}
   3. If "call": run the skill, append result to scratchpad, loop
   4. If "done": return reply to user, store turn in memory
 
 This replaces the old classify-then-delegate-once pattern. Multi-step requests
 like "delete notes 1-6 and create new ones for projects A,B,C" now work
-because Haiku can plan and execute a sequence.
+because the router can plan and execute a sequence.
 """
 
 import asyncio
@@ -26,7 +26,7 @@ from server.skills.base import Skill
 from server.skills.base import SkillResult
 from server.skills import register, get_skill
 from server.db import store as memory
-from server import config, workspace, brain_health, run_usage
+from server import config, workspace, brain_health, codex_router, run_usage
 
 
 # Budget accounting: the user pays for PRODUCTIVE steps only. A step that the
@@ -37,14 +37,14 @@ from server import config, workspace, brain_health, run_usage
 # without doing any of what was asked.
 STEP_BUDGET = 10           # productive tool calls per user turn
 MAX_ROUNDS = 20            # hard loop guard, so free steps can't spin forever
-RESULT_TRUNCATE = 2500     # cap each tool result before feeding back to Haiku
+RESULT_TRUNCATE = 2500     # cap each tool result before feeding back to the router
 EXACT_MEMORY_TRUNCATE = 40000  # full-source memory retrieval, with explicit bound
 HAIKU_TIMEOUT = 120        # bounded routing call, including CLI startup
 
 _log = logging.getLogger(__name__)
 
 # Images a tool produced (e.g. /mac screenshot) are marked in its output as
-# "[image: /path]". Haiku might drop the marker when it rewrites the reply, so
+# "[image: /path]". The router might drop the marker when it rewrites the reply, so
 # we collect markers mechanically and re-attach any missing ones to the final
 # reply — the app renders them, Telegram shows the path.
 _IMAGE_MARKER_RE = re.compile(r"\[image:\s*[^\]]+\]")
@@ -335,19 +335,17 @@ def get_agent_system() -> str:
     return _build_agent_system()
 
 
-# ── Haiku subprocess helper ───────────────────────────────────────────────────
+# ── Routing providers ───────────────────────────────────────────────────
 
 def _provider_chain(task: str) -> list[str]:
-    """Ordered LLM providers to try for a given task. Tasks in QWEN_TASKS run on
-    the local Qwen model first (free/offline) with Claude+OpenAI behind them;
-    every other task keeps Qwen as the FINAL fallback so nothing dies when both
-    Claude and OpenAI are exhausted. A global SHELL_LLM_PROVIDER (claude|openai|
-    qwen) forces that provider to the front."""
+    """Select the main router independently of diary, notes and coding engines."""
     qwen_tasks = {t.strip() for t in getattr(config, "QWEN_TASKS", "").split(",") if t.strip()}
-    chain = ["qwen", "claude", "openai"] if task in qwen_tasks else ["claude", "openai", "qwen"]
-
-    forced = getattr(config, "SHELL_LLM_PROVIDER", "auto").lower()
-    if forced in ("claude", "openai", "qwen"):
+    forced = config.SHELL_LLM_PROVIDER.strip().lower()
+    primary = "codex" if task == "shell" and forced in ("auto", "codex") else "claude"
+    chain = [primary, "openai", "qwen"]
+    if task in qwen_tasks and forced == "auto":
+        chain = ["qwen", primary, "openai"]
+    elif forced in ("claude", "openai", "qwen"):
         chain = [forced] + [p for p in chain if p != forced]
 
     if not config.OPENAI_API_KEY:
@@ -382,11 +380,18 @@ class _BrainLog:
 _brains = _BrainLog()
 
 
+def provider_model(provider: str, model: str | None = None) -> str:
+    return {"codex": config.CODEX_SHELL_MODEL, "claude": model or config.SHELL_MODEL,
+            "openai": config.OPENAI_SHELL_MODEL, "qwen": config.QWEN_MODEL}[provider]
+
+
 async def _call_llm(provider: str, system_prompt: str, user_message: str,
                     timeout: int, model: str | None,
                     json_mode: bool = False) -> str:
     # `model` is a Claude-specific alias (e.g. a caller's premium diary model);
     # Qwen and OpenAI use their own configured models, so don't forward it.
+    if provider == "codex":
+        return await codex_router.decide(system_prompt, user_message, timeout)
     if provider == "qwen":
         return await _qwen_chat(system_prompt, user_message, timeout,
                                 json_mode=json_mode)
@@ -400,13 +405,9 @@ async def _haiku(system_prompt: str, user_message: str, timeout: int = HAIKU_TIM
                  validate=None) -> str:
     """One-shot LLM call for the shell brain (and notes/diary/reminders).
 
-    Routes through _provider_chain(task): local Qwen for QWEN_TASKS (default), with
-    Claude + OpenAI as fallback; other tasks fall back TO Qwen last. `validate` (if
-    given) is called on each provider's output — a provider whose output fails it
-    (e.g. Qwen returned unparseable JSON) is skipped and the next provider tried,
-    so bad local JSON transparently escalates to Claude. If every provider fails
-    validation, the last successful output is still returned so the caller's own
-    salvage logic can have a go rather than erroring."""
+    The task's provider chain owns fallback. A rejected decision is never
+    dispatched. If every provider fails validation, the turn stays unfinished.
+    """
     chain = _provider_chain(task)
     last_exc: Exception | None = None
     last_out: str | None = None
@@ -415,12 +416,7 @@ async def _haiku(system_prompt: str, user_message: str, timeout: int = HAIKU_TIM
         if not brain_health.available(provider):
             _brains.append(f"{provider}:unavailable")
             continue
-        if provider == "openai":
-            brain = f"openai:{config.OPENAI_SHELL_MODEL}"
-        elif provider == "claude":
-            brain = f"claude:{model or config.SHELL_MODEL}"
-        else:
-            brain = f"qwen:{config.QWEN_MODEL}"
+        brain = f"{provider}:{provider_model(provider, model)}"
         try:
             out = await _call_llm(provider, system_prompt, user_message, timeout,
                                   model, json_mode=validate is not None)
@@ -443,12 +439,7 @@ async def _haiku(system_prompt: str, user_message: str, timeout: int = HAIKU_TIM
     if last_out is not None:
         # Every provider was rejected. Return the last one's output anyway so the
         # caller's salvage logic can try, but record that nothing validated.
-        if last_provider == "openai":
-            brain = f"openai:{model or config.OPENAI_SHELL_MODEL}"
-        elif last_provider == "claude":
-            brain = f"claude:{model or config.SHELL_MODEL}"
-        else:
-            brain = f"qwen:{model or config.QWEN_MODEL}"
+        brain = f"{last_provider}:{provider_model(last_provider, model)}"
         _brains.append(f"{brain}:unvalidated")
         raise RuntimeError("No provider returned a valid decision; work remains unfinished")
     raise last_exc or RuntimeError("no LLM provider available")
@@ -1086,7 +1077,7 @@ class ShellSkill(Skill):
             last_exc: Exception | None = None
             for attempt in range(2):   # one retry — the claude CLI occasionally hiccups
                 try:
-                    # task="shell" → local Qwen first (default), with a validator
+                    # Use the configured main router, with a validator
                     # that escalates to Claude/OpenAI if the output isn't a usable
                     # decision (so weak local JSON never breaks routing).
                     raw = await _haiku(

@@ -551,8 +551,9 @@ def assistant_work(session_id: str, limit: int = 20):
 @app.get('/api/brain', dependencies=[Depends(require_token)])
 def assistant_brain():
     from server import brain_health
-    from server.skills.shell import _provider_chain
-    return {'primary': config.SHELL_MODEL, 'chain': _provider_chain('shell'),
+    from server.skills.shell import _provider_chain, provider_model
+    chain = _provider_chain('shell')
+    return {'primary': provider_model(chain[0]), 'chain': chain,
             'fallback_model': config.OPENAI_SHELL_MODEL,
             'providers': brain_health.snapshot(), 'jev_enabled': config.JEV_ENABLED}
 

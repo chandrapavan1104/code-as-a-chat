@@ -59,6 +59,12 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
+
+**Codex routing (December 3).** The default main orchestrator uses the signed-in
+Codex CLI with GPT-6 Luna and low reasoning effort. OpenAI API and local Qwen
+remain backups. Routing calls use ephemeral sessions and a private scratch
+directory. Coding session bindings and notes, reminders and diary preferences
+are independent. Both model-status endpoints report the configured router.
 **Owner Buy button (November 24).** Library → Trading shows Buy on each
 confirmed, research-eligible name (Remove OK moved to its ⋮ menu); chat has
 `/trade buy <SYMBOL> <dollars>`. The Mac prices the amount at the live ask into
@@ -660,6 +666,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- **December 3** — Switched everyday orchestration to Codex Luna, with validated
+  decisions, measured token usage, fallback traces and a separate routing model
+  setting (`CODEX_SHELL_MODEL`).
 
 - 2026-11-24 — **Buy button for the owner.** Trades could only start from
   research proposals; the owner can now pick a confirmed name and an amount.
