@@ -397,7 +397,7 @@ def test_a_weak_brain_escalates_and_the_trace_says_so(projects_dir, monkeypatch)
     seen: list[str] = []
 
     async def fake_call(provider, system_prompt, user_message, timeout, model,
-                        json_mode=False):
+                        validate=None):
         seen.append(provider)
         if provider == "qwen":
             # Exactly the shape that used to sail through validation.

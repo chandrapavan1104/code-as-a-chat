@@ -37,7 +37,9 @@ def test_bad_codex_output_falls_through_and_names_model(monkeypatch):
     monkeypatch.setattr(brain_health, '_failures', {})
     monkeypatch.setattr(shell, '_provider_chain', lambda task: ['codex', 'openai'])
     monkeypatch.setattr(config, 'CODEX_SHELL_MODEL', 'test-luna')
-    async def codex(*args): return 'invalid'
+    async def codex(*args, routing_decision):
+        assert routing_decision
+        return 'invalid'
     async def openai(*args): return '{"action":"done","reply":"ok"}'
     monkeypatch.setattr(codex_router, 'decide', codex)
     monkeypatch.setattr(shell, '_openai_chat', openai)

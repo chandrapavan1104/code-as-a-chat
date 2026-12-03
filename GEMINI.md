@@ -64,7 +64,8 @@ user already uses talk to the outside.
 Codex CLI with GPT-6 Luna and low reasoning effort. OpenAI API and local Qwen
 remain backups. Routing calls use ephemeral sessions and a private scratch
 directory. Coding session bindings and notes, reminders and diary preferences
-are independent. Both model-status endpoints report the configured router.
+are independent. Codex shell decisions use a strict call-or-reply output schema.
+Both model-status endpoints report the configured router.
 **Owner Buy button (November 24).** Library → Trading shows Buy on each
 confirmed, research-eligible name (Remove OK moved to its ⋮ menu); chat has
 `/trade buy <SYMBOL> <dollars>`. The Mac prices the amount at the live ask into
