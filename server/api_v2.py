@@ -605,6 +605,8 @@ def active_cli_sessions(session_id: str | None = None, project: str | None = Non
 @router.get("/model")
 def get_model(refresh: bool = False, include_catalog: bool = True):
     from server import prefs, model_catalog
+    from server.skills.shell import _provider_chain, provider_model
+    primary = _provider_chain("shell")[0]
     catalogs = model_catalog.snapshot(refresh=refresh) if include_catalog else {}
     return {
         "engine": prefs.get_coding_engine(),
@@ -613,7 +615,7 @@ def get_model(refresh: bool = False, include_catalog: bool = True):
         "backup_models": prefs.get_backup_models(),   # per-engine backup model ('' = none)
         "presets": {e: [m["id"] for m in c["models"]] for e, c in catalogs.items()},
         "catalogs": catalogs,
-        "routing": {"primary": f"claude:{cfg.SHELL_MODEL}",
+        "routing": {"primary": f"{primary}:{provider_model(primary)}",
                     "openai_backup": cfg.OPENAI_SHELL_MODEL},
     }
 
