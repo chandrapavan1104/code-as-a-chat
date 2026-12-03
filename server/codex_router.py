@@ -9,6 +9,22 @@ from pathlib import Path
 from server import config, run_usage, usage_limits
 
 
+def _object(properties):
+    return {"type": "object", "properties": properties, "required": list(properties),
+            "additionalProperties": False}
+
+
+# Codex requires an object at the root of a strict output schema. Unwrap the
+# variant before handing the decision to Gajala's existing validator.
+_ROUTING_SCHEMA = _object({"decision": {"anyOf": [
+    _object({"action": {"type": "string", "enum": ["call"]}, "tool": {"type": "string"},
+             "args": {"type": "string"}, "final": {"type": "boolean"}}),
+    _object({"action": {"type": "string", "enum": ["done"]},
+             "response_kind": {"type": "string", "enum": ["explanation", "proposal", "execution_report"]},
+             "reply": {"type": "string"}})
+]}})
+
+
 def _error(detail: str) -> RuntimeError:
     # CLI output can contain prompt fragments. Only expose a failure category.
     text = detail.lower()
@@ -48,10 +64,14 @@ def _reply(stdout: bytes, stderr: bytes, exit_code: int, model: str) -> str:
     return answer
 
 
-async def decide(system_prompt: str, message: str, timeout: int) -> str:
+async def decide(system_prompt: str, message: str, timeout: int, *, routing_decision: bool = False) -> str:
     model = config.CODEX_SHELL_MODEL
     with tempfile.TemporaryDirectory(prefix="gajala-router-") as scratch:
         instructions = Path(scratch) / "instructions.txt"
+        if routing_decision:
+            system_prompt += ("\nPut the routing decision inside the decision field of the supplied schema. "
+                              "User formatting instructions apply only to reply. For a call, use final=false "
+                              "unless the tool result should be returned directly.")
         instructions.write_text(system_prompt, encoding="utf-8")
         cmd = ["codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
                "--sandbox", "read-only", "--json", "--model", model,
@@ -62,6 +82,10 @@ async def decide(system_prompt: str, message: str, timeout: int) -> str:
         for feature in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent",
                         "browser_use", "image_generation"):
             cmd.extend(("--disable", feature))
+        if routing_decision:
+            schema = Path(scratch) / "decision.schema.json"
+            schema.write_text(json.dumps(_ROUTING_SCHEMA), encoding="utf-8")
+            cmd.extend(("--output-schema", str(schema)))
         proc = await asyncio.create_subprocess_exec(
             *cmd, "-", cwd=scratch, start_new_session=True, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -76,4 +100,7 @@ async def decide(system_prompt: str, message: str, timeout: int) -> str:
             if isinstance(exc, TimeoutError):
                 raise TimeoutError(f"Codex routing call timed out after {timeout}s") from exc
             raise
-        return _reply(stdout, stderr, proc.returncode, model)
+        answer = _reply(stdout, stderr, proc.returncode, model)
+        if routing_decision:
+            return json.dumps(json.loads(answer)["decision"], ensure_ascii=False)
+        return answer

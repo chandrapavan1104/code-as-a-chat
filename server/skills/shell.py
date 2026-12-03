@@ -387,14 +387,15 @@ def provider_model(provider: str, model: str | None = None) -> str:
 
 async def _call_llm(provider: str, system_prompt: str, user_message: str,
                     timeout: int, model: str | None,
-                    json_mode: bool = False) -> str:
+                    validate=None) -> str:
     # `model` is a Claude-specific alias (e.g. a caller's premium diary model);
     # Qwen and OpenAI use their own configured models, so don't forward it.
     if provider == "codex":
-        return await codex_router.decide(system_prompt, user_message, timeout)
+        return await codex_router.decide(system_prompt, user_message, timeout,
+                                         routing_decision=validate is _is_usable_decision)
     if provider == "qwen":
         return await _qwen_chat(system_prompt, user_message, timeout,
-                                json_mode=json_mode)
+                                json_mode=validate is not None)
     if provider == "openai":
         return await _openai_chat(system_prompt, user_message, timeout)
     return await _claude_cli(system_prompt, user_message, timeout, model)
@@ -419,7 +420,7 @@ async def _haiku(system_prompt: str, user_message: str, timeout: int = HAIKU_TIM
         brain = f"{provider}:{provider_model(provider, model)}"
         try:
             out = await _call_llm(provider, system_prompt, user_message, timeout,
-                                  model, json_mode=validate is not None)
+                                  model, validate=validate)
         except Exception as exc:
             last_exc = exc
             brain_health.failed(provider, exc)
