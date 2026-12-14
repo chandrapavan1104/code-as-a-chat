@@ -194,6 +194,9 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(messenger, "gajala/files").setMethodCallHandler { call, result ->
+            FileSaver.handle(this, call, result)
+        }
         phoneActions = VoiceActions(this)
         MethodChannel(messenger, "gajala/phone").setMethodCallHandler { call, result ->
             if (LockedVoice.locked(this)) {

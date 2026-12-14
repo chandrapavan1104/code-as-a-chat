@@ -208,12 +208,23 @@ class FileAttachmentPreview extends StatefulWidget {
   State<FileAttachmentPreview> createState() => _FileAttachmentPreviewState();
 }
 
+const _filesChannel = MethodChannel('gajala/files');
+
+/// Copies a file Gajala already downloaded (private storage) into the phone's
+/// Downloads/Gajala folder, where the Files app and other apps can see it.
+/// Returns where it landed, e.g. `Download/Gajala/report.pdf`. Overridable
+/// for tests.
+Future<String> Function(String path, String name) saveFileToPhone =
+    (path, name) async => (await _filesChannel.invokeMethod<String>(
+          'saveToDownloads', {'path': path, 'name': name}))!;
+
 class _FileAttachmentPreviewState extends State<FileAttachmentPreview> {
   static const _maxPreviewBytes = 128 * 1024;
   Future<({String text, bool truncated})>? _previewText;
   double? progress;
   String? localPath;
   String? error;
+  String? savedAs;
   bool opening = false;
 
   String get filename => fileDisplayName(widget.path);
@@ -279,6 +290,35 @@ class _FileAttachmentPreviewState extends State<FileAttachmentPreview> {
     }
   }
 
+  Future<void> _saveToPhone() async {
+    if (opening) return;
+    if (localPath == null) {
+      await _download();
+      if (localPath == null) return;            // download failed; error shown
+    }
+    setState(() {
+      opening = true;
+      error = null;
+    });
+    try {
+      final where = await saveFileToPhone(localPath!, filename);
+      if (!mounted) return;
+      setState(() {
+        savedAs = where;
+        opening = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Saved to $where')));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        opening = false;
+        error = 'Could not save to the phone: '
+            '${e is PlatformException ? (e.message ?? e.code) : e}';
+      });
+    }
+  }
+
   Future<void> _openLocal() async {
     final path = localPath;
     if (path == null) return;
@@ -337,9 +377,17 @@ class _FileAttachmentPreviewState extends State<FileAttachmentPreview> {
         Text('Download $filename to view it', textAlign: TextAlign.center),
         const SizedBox(height: 12),
         FilledButton.icon(
+          key: const ValueKey('file-view'),
           onPressed: opening ? null : () => _download(),
+          icon: const Icon(Icons.visibility_outlined),
+          label: const Text('View'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const ValueKey('file-save'),
+          onPressed: opening ? null : _saveToPhone,
           icon: const Icon(Icons.download),
-          label: const Text('Download'),
+          label: const Text('Save to phone'),
         ),
         if (progress != null) ...[
           const SizedBox(height: 12),
@@ -442,10 +490,39 @@ class _FileAttachmentPreviewState extends State<FileAttachmentPreview> {
 
   Widget _externalOpen([String? label]) => Padding(
     padding: const EdgeInsets.only(top: 10),
-    child: FilledButton.icon(
-      onPressed: opening ? null : _openLocal,
-      icon: const Icon(Icons.open_in_new),
-      label: Text(label ?? 'Open in another app'),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (savedAs != null || error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              error ?? 'Saved to $savedAs (Files app → Downloads → Gajala)',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: error != null ? Theme.of(context).colorScheme.error : null),
+            ),
+          ),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('file-save'),
+              onPressed: opening ? null : _saveToPhone,
+              icon: Icon(savedAs == null ? Icons.download : Icons.download_done),
+              label: Text(savedAs == null ? 'Save to phone' : 'Saved'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: opening ? null : _openLocal,
+              icon: const Icon(Icons.open_in_new),
+              label: Text(label ?? 'Open in app', overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ]),
+      ],
     ),
   );
 }
