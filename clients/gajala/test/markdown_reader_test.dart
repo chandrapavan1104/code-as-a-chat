@@ -102,7 +102,7 @@ void main() {
         ),
       );
       await tester.runAsync(() async {
-        await tester.tap(find.text('Download'));
+        await tester.tap(find.text('View'));
         for (var i = 0; i < 25; i++) {
           await tester.pump();
           if (find.byType(MarkdownReader).evaluate().isNotEmpty) break;
@@ -114,8 +114,66 @@ void main() {
       expect(File(api.savedPath!).readAsStringSync(), api.content);
       expect(find.text('Downloaded memo', findRichText: true), findsOneWidget);
       expect(find.textContaining('Preview limited to 128 KB'), findsOneWidget);
-      expect(find.text('Open in another app'), findsOneWidget);
+      expect(find.text('Open in app'), findsOneWidget);
+      expect(find.text('Save to phone'), findsOneWidget);
       expect(find.text('Copy preview Markdown'), findsOneWidget);
     },
   );
+
+  testWidgets('Save to phone downloads, then copies into Downloads', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('gajala-save-test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final saved = <String>[];
+    final original = saveFileToPhone;
+    saveFileToPhone = (path, name) async {
+      saved.add('$name <- ${File(path).readAsStringSync()}');
+      return 'Download/Gajala/$name';
+    };
+    addTearDown(() => saveFileToPhone = original);
+    final api = _FileApi('PDF bytes');
+    await tester.pumpWidget(MaterialApp(
+        home: FileAttachmentPreview(path: '/uploads/report.pdf', api: api)));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save to phone'));
+      for (var i = 0; i < 25 && saved.isEmpty; i++) {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(saved, ['report.pdf <- PDF bytes']);
+    expect(find.textContaining('Saved to Download/Gajala/report.pdf'), findsWidgets);
+    expect(find.text('Saved'), findsOneWidget);
+  });
+
+  testWidgets('a failed save says so and keeps the file viewable', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('gajala-save-fail');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final original = saveFileToPhone;
+    saveFileToPhone = (path, name) async =>
+        throw PlatformException(code: 'unsupported', message: 'Needs Android 10');
+    addTearDown(() => saveFileToPhone = original);
+    final api = _FileApi('hello');
+    await tester.pumpWidget(MaterialApp(
+        home: FileAttachmentPreview(path: '/uploads/notes.txt', api: api)));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save to phone'));
+      for (var i = 0; i < 25; i++) {
+        await tester.pump();
+        if (find.textContaining('Could not save').evaluate().isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Could not save to the phone: Needs Android 10'), findsOneWidget);
+    expect(find.text('hello'), findsOneWidget);                     // preview still shown
+  });
 }
