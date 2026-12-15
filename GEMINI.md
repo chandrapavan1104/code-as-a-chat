@@ -66,7 +66,8 @@ Night Shift) renewed the same single-use refresh token, and parallel renewals
 can cancel the login. Server runs now use a long-lived `CLAUDE_CODE_OAUTH_TOKEN`
 (`claude setup-token`, in `.env`). That token is inference-only and loads no
 claude.ai connectors, so broker runs (trading reads/orders, research routines,
-broker_guard discovery) drop it via `config.connector_login_env()` and use the
+broker_guard discovery, and the `/usage` quota refresh) drop it via
+`config.connector_login_env()` and use the
 keychain login, one broker run at a time. A real token request passed; the cause
 is inferred from evidence, not proven. 560 server tests pass.
 
