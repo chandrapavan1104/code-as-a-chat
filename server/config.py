@@ -291,6 +291,21 @@ CLAUDE_ALLOW_BROKER_ORDERS: bool = os.getenv(
     "CLAUDE_ALLOW_BROKER_ORDERS", "false").lower() in ("1", "true", "yes")
 
 
+def connector_login_env() -> dict[str, str]:
+    """Environment for a Claude run that needs claude.ai connectors (Robinhood).
+
+    `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) keeps the server's many
+    Claude runs off the Mac's shared keychain login, whose single-use refresh
+    token was being revoked when several runs renewed it at once. That token is
+    inference-only, though: claude.ai connectors do not load under it. Runs that
+    need the broker connector therefore drop it and use the keychain login.
+    """
+    import os as _os
+    env = dict(_os.environ)
+    env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    return env
+
+
 def claude_deny_args(cwd: Path | str | None = None) -> list[str]:
     """CLI arguments that remove broker order tools from a general Claude run:
     the configured connector's order tools by name, plus any other brokerage

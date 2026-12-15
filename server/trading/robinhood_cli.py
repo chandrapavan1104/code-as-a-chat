@@ -108,9 +108,28 @@ async def run_restricted(prompt: str, tools: tuple[str, ...], *, timeout: int = 
     return None
 
 
+# One broker run at a time. These runs use the Mac's keychain login, and
+# parallel starts can each try to renew it with the same single-use refresh
+# token, which revokes the login.
+_RUN_LOCK: asyncio.Lock | None = None
+
+
+def _run_lock() -> asyncio.Lock:
+    global _RUN_LOCK
+    if _RUN_LOCK is None:
+        _RUN_LOCK = asyncio.Lock()
+    return _RUN_LOCK
+
+
 async def _run_once(prompt: str, tools: tuple[str, ...], *, timeout: int,
                     model: str | None) -> tuple[dict | None, int | None]:
     """(answer, number of turns). Turns is None when the run itself failed."""
+    async with _run_lock():
+        return await _run_once_unlocked(prompt, tools, timeout=timeout, model=model)
+
+
+async def _run_once_unlocked(prompt: str, tools: tuple[str, ...], *, timeout: int,
+                             model: str | None) -> tuple[dict | None, int | None]:
     _CWD.mkdir(parents=True, exist_ok=True)
     allowed = ["ToolSearch", *(config.BROKER_TOOL_PREFIX + t for t in tools)]
     denied = [config.BROKER_TOOL_PREFIX + t for t in config.BROKER_ORDER_TOOLS
@@ -125,7 +144,8 @@ async def _run_once(prompt: str, tools: tuple[str, ...], *, timeout: int,
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(_CWD), stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=config.connector_login_env())
     except OSError as exc:
         log.warning("restricted run could not start: %r", exc)
         return None, None

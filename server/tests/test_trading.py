@@ -722,3 +722,32 @@ def test_losing_eligibility_blocks_a_waiting_ticket_but_not_an_exit(trading):
     assert run(desk.approve(ticket["id"]))["status"] == "rejected"
     sell = run(desk.propose(buy(side="sell", notional_usd=5, limit_price=9.98)))
     assert sell["status"] == "proposed"
+
+
+def test_broker_runs_use_the_keychain_login_not_the_token(trading, monkeypatch, tmp_path):
+    """The long-lived CLAUDE_CODE_OAUTH_TOKEN cannot load claude.ai connectors,
+    so broker runs must drop it; everything else keeps it."""
+    from server import config
+    from server.trading import robinhood_cli as rh
+    seen = {}
+
+    class Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return b'{"num_turns": 3, "result": "{\\"ok\\": true}"}', b""
+
+    async def fake_exec(*argv, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return Proc()
+
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "test-token")
+    monkeypatch.setattr(rh, "_CWD", tmp_path / "sandbox")
+    monkeypatch.setattr(rh.asyncio, "create_subprocess_exec", fake_exec)
+    assert run(rh.run_restricted("hello", rh.READ_QUOTES)) == {"ok": True}
+    assert seen["env"] is not None
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["env"]
+    assert seen["env"].get("HOME")
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in config.connector_login_env()
+    import os
+    assert os.environ["CLAUDE_CODE_OAUTH_TOKEN"] == "test-token"   # not removed globally
