@@ -55,7 +55,11 @@ def _native_refresh(cwd, timeout=20):
         def terminal_session():
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-        env = {**os.environ, 'TERM': 'xterm-256color', 'COLUMNS': '120', 'LINES': '50'}
+        # /usage needs the full claude.ai login; the inference-only
+        # CLAUDE_CODE_OAUTH_TOKEN cannot read quota.
+        from server import config
+        env = {**config.connector_login_env(), 'TERM': 'xterm-256color',
+               'COLUMNS': '120', 'LINES': '50'}
         proc = subprocess.Popen([binary, '--model', 'haiku'], cwd=cwd, env=env,
             stdin=slave, stdout=slave, stderr=slave, preexec_fn=terminal_session)
         os.close(slave)
