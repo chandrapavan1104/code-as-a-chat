@@ -88,7 +88,10 @@ async def discover() -> set[str]:
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(Path.home()), stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            # The full login sees every claude.ai connector, so the deny list
+            # is never smaller than what any run could load.
+            env=config.connector_login_env())
     except OSError as exc:
         log.warning("broker discovery could not start claude: %r", exc)
         return _discovered

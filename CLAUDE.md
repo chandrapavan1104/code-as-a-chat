@@ -60,6 +60,16 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Claude login stability (December 15).** The Mac's shared Claude CLI login kept
+being revoked. Many server-started Claude runs (coding, trading, catalog, quota,
+Night Shift) renewed the same single-use refresh token, and parallel renewals
+can cancel the login. Server runs now use a long-lived `CLAUDE_CODE_OAUTH_TOKEN`
+(`claude setup-token`, in `.env`). That token is inference-only and loads no
+claude.ai connectors, so broker runs (trading reads/orders, research routines,
+broker_guard discovery) drop it via `config.connector_login_env()` and use the
+keychain login, one broker run at a time. A real token request passed; the cause
+is inferred from evidence, not proven. 560 server tests pass.
+
 **Save files to the phone (December 14).** Files from the Mac (Library → Files,
 chat file cards, Work results) previously downloaded only into Gajala's private
 storage: viewable in the app, invisible to the Files app and other apps. The
@@ -675,6 +685,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-15 — **Long-lived Claude token for server runs.** Stops server runs
+  racing on the shared keychain login; connector runs keep the keychain login
+  (the token loads no claude.ai connectors) and are serialized.
 
 - 2026-12-14 — **Save to phone for Mac files.** "Download" kept files in app
   storage only; added Save to phone (Download/Gajala via MediaStore).

@@ -236,7 +236,8 @@ async def run_routine(name: str) -> bool:
     try:
         proc = await asyncio.create_subprocess_exec(
             *research_argv(prompt), cwd=str(_project()), stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=config.connector_login_env())
         await asyncio.wait_for(proc.communicate(), timeout=config.FINANCE_ROUTINE_TIMEOUT)
     except (OSError, asyncio.TimeoutError) as exc:
         log.warning("routine %s failed: %r", name, exc)
