@@ -1,6 +1,7 @@
 """Gemini Flash-Lite transport. Only one standalone question can be supplied."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -28,12 +29,48 @@ _retry_after = 0.0
 
 
 def public_text(question):
-    """Extra local exclusions. The user must still choose non-sensitive text."""
+    """Reject common identifiers and signs of private or attached context."""
     return not re.search(
         r"[\n\r\[\]{}<>/@\x60\\$]|(?:\d[\s().+-]*){7}|[A-Za-z0-9_-]{28,}|"
         r"\b(?:private|personal|secret|password|address|email|diary|credential|"
         r"account|token|api[ _-]?key|passcode|my|mine|our|previous|earlier|above|"
-        r"attachment|file|project|session|again|remember|that one)\b", question, re.I)
+        r"attachment|file|project|session|again|remember|that one|confidential|"
+        r"pin|otp|ssn|passport|aadhaar|salary|income|debt|bank|card number|"
+        r"diagnos\w*|symptoms?|medications?|patient|insurance|contact\w*|"
+        r"keys?|bearer|username|login|auth\w*|messages?|transcript\w*)\b", question, re.I)
+
+
+_CONTEXTUAL = re.compile(
+    r"\b(?:i|me|mine|we|us|ours|you|yours|he|him|his|she|her|hers|"
+    r"this|that|these|those|there|it|its|they|them|their|theirs|"
+    r"same|another|more|other|next|first one|second one|former|latter|"
+    r"before|afterwards|above|below|also|just|instead|too|further|"
+    r"response|reply|said|mentioned|discussion|conversation|follow.up|"
+    r"mistake|issue|problem|failure|option|suggestion|example \d+|"
+    r"attached|uploaded|document|image|photo|screenshot|link|data|"
+    r"company|client|customer|employee|team|meeting|office|home|family|"
+    r"local|location|nearby|president|minister|ceo|winner|version|release|"
+    r"script|terminal|git|github|api|python|javascript|sql|function|"
+    r"program\w*|coding|server|database|command|config\w*|stack trace)\b"
+)
+
+
+def standalone(question: str) -> bool:
+    """A second, narrower gate after general_chat.eligible and before network I/O."""
+    if os.getenv("GAJALA_GEMINI_CHAT", "0").lower() not in {"1", "true", "yes"}:
+        return False
+    if not public_text(question):
+        return False
+    text = " ".join(question.lower().replace("’", "'").split()).strip(" .!?")
+    # Permit polite lead-ins, but reject references to a person or prior turn.
+    subject = re.sub(r"^(?:tell me about|give me|tell me|can you explain|help me understand) ", "", text)
+    from server.general_chat import knowledge_question
+    if not knowledge_question(text) or _CONTEXTUAL.search(subject):
+        return False
+    return bool(subject and not re.fullmatch(
+        r"(?:explain|describe|define)(?: why| how| in detail| in simple terms)?|"
+        r"(?:what's|what is|explain) (?:the )?(?:answer|difference|reason|meaning|problem|cause)|"
+        r"(?:what|why|how) (?:does|do|is|are)|what's|explain in \w+", subject))
 
 
 def request_body(question: str):
@@ -78,6 +115,6 @@ async def ask(question: str) -> tuple[str | None, str]:
         if not answer_only({"action": "done", "reply": reply}):
             return None, "invalid"
         return reply.strip(), "answered"
-    except (OSError, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (OSError, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
         _retry_after = time.monotonic() + 30
         return None, "unavailable"

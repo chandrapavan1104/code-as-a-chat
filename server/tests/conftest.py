@@ -12,7 +12,10 @@ from pathlib import Path
 
 @pytest.fixture(autouse=True)
 def isolate_agent_run_traces(tmp_path, monkeypatch):
-    from server import conversation
+    from server import conversation, gemini_chat
+    monkeypatch.setenv("GAJALA_GEMINI_CHAT", "0")
+    monkeypatch.setattr(gemini_chat, "KEY_FILE", tmp_path / "gemini_chat_key")
+    monkeypatch.setattr(gemini_chat, "_retry_after", 0.0)
     conversation._package.set(None)
     monkeypatch.setenv("FAST_COMMANDS_ENABLED", "0")
     from server import tool_runtime

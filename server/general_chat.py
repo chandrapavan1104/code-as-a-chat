@@ -16,8 +16,9 @@ _SOCIAL = re.compile(
 )
 _QUESTION = re.compile(
     r"^(?:what(?:'s| is| are| causes| makes| does| do)|why (?:is|are|does|do|can)|"
-    r"how (?:does|do|is|are)|who (?:was|invented|discovered)|where (?:is|are)|"
-    r"when (?:was|did)|explain|define|describe|(?:tell|give) me (?:about|a|an)|"
+    r"how (?:does|do|is|are|many|much|far|long|old|fast)|"
+    r"who (?:was|invented|discovered|wrote)|where (?:is|are)|"
+    r"when (?:was|did|does)|explain|define|describe|(?:tell|give) me (?:about|a|an)|"
     r"can you explain|help me understand|i(?:'m| am| feel) "
     r"(?:feeling|curious|thinking|tired|happy|sad|stressed|bored))\b"
 )
@@ -77,6 +78,10 @@ def eligible(prompt, *, general, playbook, domains, reply, work, prior):
         if not last_user or _NEEDS_ROUTER.search(last_user.lower()) or playbooks.select(last_user):
             return False
     return True
+
+
+def knowledge_question(text):
+    return bool(_QUESTION.match(text) and not _SOCIAL.fullmatch(text))
 
 
 def presence_check(prompt, prior):

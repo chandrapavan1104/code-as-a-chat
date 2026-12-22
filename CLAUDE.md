@@ -60,18 +60,22 @@ user already uses talk to the outside.
 
 ## Current State
 
-**Optional Gemini benchmark and explicit quick questions (December 22).**
-The free Gemini 3.1 Flash-Lite API answered seven synthetic public conversation
-prompts in a median 1.052 s and returned all three current-data or action
-requests for handoff. The benchmark checks routing and response presence.
-It does not score factual accuracy. The separate `/quick <public question>`
-skill is excluded from agent routing. Only the question and static instructions
-go to the provider. Quotes, attachments, common sensitive input and contextual
-requests are excluded. Local filters cannot identify all personal information.
-Use only for public, non-sensitive text. Ordinary conversations stay with
-the existing router. Gemini requests have a four-second timeout and cooldown
-after errors. A handoff advises using ordinary chat and never starts an action.
-The standalone benchmark shares the request format. 810 tests passed.
+**Automatic Gemini answers in General (December 22).** On the owner's Mac,
+`GAJALA_GEMINI_CHAT=1` opts into Gemini 3.1 Flash-Lite for short standalone
+knowledge questions. The key is stored separately by `scripts/set-gemini-chat-key`.
+Only the current question and fixed instructions go to Google's API. Local
+filters are heuristic and cannot detect every private detail. Contextual turns,
+quoted replies, files, coding and actions retain the usual routing. In chats
+with history the continuity check runs before transmission. Gemini can answer
+or defer to the full router. It cannot supply executable tool calls.
+Quota errors pause requests for 60 seconds. Transport failures pause for
+30 seconds. A four-second deadline bounds the attempt. Codex takes over with
+the original chat context. Run diagnostics include `gemini_status`, `gemini_ms`
+and the fallback category. Set the flag to 0 and restart to disable automatic
+routing. Explicit `/quick` stays answer-only and isolated on both providers.
+The prior synthetic benchmark measured a 1.052 s median for seven Gemini
+answers and three successful handoffs. It did not assess factual accuracy.
+857 server tests passed with simulated HTTP errors and cooldown recovery.
 
 **General chat latency (December 22).** Straightforward conversation in
 General uses the configured model with the same conversation package, persona
@@ -750,6 +754,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Automatic standalone questions.** Added opt-in Gemini
+  routing in General, Codex fallback and rate-limit recovery. Covered
+  conversation continuity, request isolation, rollback and tool boundaries.
 
 - 2026-12-22 — **Optional public questions via Gemini.** Added a
   single-question transport, explicit quick command, Gemini error handling
