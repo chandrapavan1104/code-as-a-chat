@@ -60,6 +60,24 @@ user already uses talk to the outside.
 
 ## Current State
 
+**General chat latency (December 22).** Straightforward conversation in
+General uses the configured model with the same conversation package, persona
+and a smaller answer-only prompt. Jev continuity runs alongside the draft.
+Corrections, continuations and tool requests discard that draft and go through
+the full router. Quotes, continued work, project chats and known tool requests
+keep normal routing. Standalone presence checks only acknowledge receipt.
+Set `GAJALA_COMPACT_CHAT=0` and restart to disable. Run context records
+`compact` and `compact_fallback` in routing timings when applicable.
+Model and continuity timings may overlap.
+
+782 tests passed. Alternating eight synthetic questions without Jev reduced
+median input from 13,207 to 6,895 tokens with similar latency (3.81 vs 3.83 s).
+Six paired synthetic conversations with Jev had medians of 8.12 vs 7.08 s.
+Provider timing varies. Results exclude phone transport. The optional
+`scripts/benchmark-gemini-chat.py` only sends fixed synthetic examples.
+`python3 scripts/set-gemini-chat-key` stores a separate private benchmark key.
+No Gemini API key or benchmark result changes the active chat provider.
+
 **Routing latency improvements (December 22, based on release 93).**
 Exact standalone requests for reminder lists, queue views, project information,
 ports, Mac stats and deployment history use existing tools and operation receipts
@@ -719,6 +737,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **General chat latency.** Added parallel continuity checks,
+  compact conversation prompts, direct presence acknowledgements and fallback
+  coverage. Included a synthetic-only Gemini API comparison script.
 
 - 2026-12-22 — **Faster standalone lookups and project handoffs.** Added
   bounded direct reads, timing diagnostics and source deduplication. See
