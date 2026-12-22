@@ -316,13 +316,15 @@ def _build_tool_catalog() -> str:
     return "\n".join(lines)
 
 
+def _persona() -> str:
+    return ("" if config.AGENT_PERSONA == "professional" else
+            PERSONA_TELUGU_BESTIE.replace("{NAME}", config.AGENT_NAME))
+
+
 def _build_agent_system() -> str:
-    persona = ""
-    if config.AGENT_PERSONA != "professional":
-        persona = PERSONA_TELUGU_BESTIE.replace("{NAME}", config.AGENT_NAME)
     return (AGENT_SYSTEM_TEMPLATE
             .replace("{TOOL_DESCRIPTIONS}", _build_tool_catalog())
-            .replace("{PERSONA}", persona))
+            .replace("{PERSONA}", _persona()))
 
 
 # Built lazily on first message (after discovery has registered all skills),
@@ -1076,11 +1078,12 @@ class ShellSkill(Skill):
                     "summary":(result.splitlines() or [""])[0][:120]})
                 return await finish(result,"done" if ok else "tool_failed",reviewed=False)
 
-        from server import conversation, domain_skills
+        from server import conversation, domain_skills, general_chat
         context_start = time.monotonic()
         package = conversation.compile_context(session_id, prompt, recent,
             reply_context=kwargs.get('reply_context'), work_context=kwargs.get('work_context', ''))
-        context_block = package['text'] + domain_skills.guidance(prompt)
+        domains = domain_skills.guidance(prompt)
+        context_block = package['text'] + domains
         if run_id:
             from server.db import agent_runs_store
             agent_runs_store.annotate(run_id, **conversation.diagnostics(package))
@@ -1089,9 +1092,51 @@ class ShellSkill(Skill):
         # the first message continues itself wastes a network round trip.
         current_id = memory.current_turn_ids().get("user_message_id")
         prior = [r for r in recent if not current_id or r.get("id") != current_id]
-        continuity_start = time.monotonic()
-        continuity = await jev.continuity(prompt, prior) if prior else None
-        timings["continuity_ms"] = round((time.monotonic() - continuity_start) * 1000)
+        async def continuity_check():
+            start = time.monotonic()
+            try:
+                return await jev.continuity(prompt, prior) if prior else None
+            finally:
+                timings["continuity_ms"] = round((time.monotonic() - start) * 1000)
+
+        async def propose(system, agent_input):
+            start = time.monotonic()
+            timings["model_calls"] += 1
+            try:
+                return await _haiku(system, agent_input, timeout=HAIKU_TIMEOUT,
+                                    task="shell", validate=_is_usable_decision)
+            finally:
+                timings["model_ms"] += round((time.monotonic() - start) * 1000)
+
+        async def draft():
+            message = self._build_agent_input(context_block, prompt, scratchpad)
+            try:
+                return _parse_json_decision(await propose(general_chat.INSTRUCTIONS + _persona(), message))
+            except Exception:
+                # The normal routing path retains its configured fallback chain.
+                return None
+
+        candidate_reply = None
+        casual = general_chat.eligible(
+            prompt, general=workspace.name().lower() == "general",
+            playbook=playbook.name, domains=domains, reply=kwargs.get("reply_context"),
+            work=kwargs.get("work_context"), prior=prior)
+        if casual and general_chat.presence_check(prompt, prior):
+            _brains.append("direct:presence")
+            reply = ("I’m here. I got your message." if config.AGENT_PERSONA == "professional"
+                     else "Unna mava! I got your message.")
+            return await finish(reply, "done", reviewed=False)
+        if casual and not package.get("projection_failed") and not package.get("truncated"):
+            timings["compact"] = True
+            # Both operations are read-only. Never emit a draft until continuity
+            # has been resolved. No short-prompt tool arguments reach dispatch.
+            continuity, candidate_reply = await asyncio.gather(continuity_check(), draft())
+            if (continuity in {"correction", "retry", "continuation"}
+                    or not general_chat.answer_only(candidate_reply)):
+                candidate_reply = None
+                timings["compact_fallback"] = True
+        else:
+            continuity = await continuity_check()
         if continuity == "correction":
             playbook.correction = True
         if continuity in {"correction", "retry", "continuation"}:
@@ -1109,6 +1154,8 @@ class ShellSkill(Skill):
             decision = self._project_intent_action(prompt, scratchpad)
             if decision is not None:
                 _brains.append("direct:project")
+            elif iteration == 0 and candidate_reply:
+                decision = candidate_reply
             else:
                 # Rebuilt EVERY iteration, not once per turn. These hints state the
                 # current directory; computing them upfront meant that after a
@@ -1126,15 +1173,7 @@ class ShellSkill(Skill):
                         # Use the configured main router, with a validator
                         # that escalates to Claude/OpenAI if the output isn't a usable
                         # decision (so weak local JSON never breaks routing).
-                        model_start = time.monotonic()
-                        timings["model_calls"] += 1
-                        try:
-                            raw = await _haiku(
-                                get_agent_system(), agent_input, timeout=HAIKU_TIMEOUT,
-                                task="shell",
-                                validate=_is_usable_decision)
-                        finally:
-                            timings["model_ms"] += round((time.monotonic() - model_start) * 1000)
+                        raw = await propose(get_agent_system(), agent_input)
                         break
                     except Exception as exc:
                         last_exc = exc

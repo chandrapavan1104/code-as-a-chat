@@ -1,0 +1,30 @@
+"""Store the key privately on the Mac without placing it in shell history."""
+import getpass
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+
+def main():
+    if not sys.stdin.isatty():
+        sys.exit("Use an interactive Mac terminal for hidden input.")
+    path = Path.home() / ".codeasachat" / "gemini_chat_key"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.exists() and input("Replace the existing Gemini chat key? [y/N] ").lower() != "y":
+        return
+    key = getpass.getpass("Gemini API key (hidden): ").strip()
+    if not key.isascii() or not key.isprintable() or len(key) < 16 or " " in key:
+        sys.exit("Invalid key. Nothing was saved.")
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        try:
+            f.write(key)
+            f.flush()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+    print("Saved for testing. Live chats are unchanged.")
+
+
+if __name__ == "__main__":
+    main()
