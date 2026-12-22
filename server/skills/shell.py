@@ -1015,10 +1015,13 @@ class ShellSkill(Skill):
                 conversation.observe(session_id, run_id, status, scratchpad)
                 if run_id:
                     from server.db import agent_runs_store
+                    fallback = brain_health.fallback_note() if '->' in _brains.summary() else ''
+                    if timings.get("gemini_status") not in (None, "answered"):
+                        fallback = "gemini:" + timings["gemini_status"]
                     agent_runs_store.annotate(run_id, **conversation.diagnostics(),
                         **playbook.diagnostics(status),
                         routing_timings=timings,
-                        fallback_reason=brain_health.fallback_note() if '->' in _brains.summary() else '')
+                        fallback_reason=fallback)
             except Exception:
                 _log.exception('Conversation outcome projection unavailable')
             return text
@@ -1078,7 +1081,7 @@ class ShellSkill(Skill):
                     "summary":(result.splitlines() or [""])[0][:120]})
                 return await finish(result,"done" if ok else "tool_failed",reviewed=False)
 
-        from server import conversation, domain_skills, general_chat
+        from server import conversation, domain_skills, general_chat, gemini_chat
         context_start = time.monotonic()
         package = conversation.compile_context(session_id, prompt, recent,
             reply_context=kwargs.get('reply_context'), work_context=kwargs.get('work_context', ''))
@@ -1128,9 +1131,28 @@ class ShellSkill(Skill):
             return await finish(reply, "done", reviewed=False)
         if casual and not package.get("projection_failed") and not package.get("truncated"):
             timings["compact"] = True
-            # Both operations are read-only. Never emit a draft until continuity
-            # has been resolved. No short-prompt tool arguments reach dispatch.
-            continuity, candidate_reply = await asyncio.gather(continuity_check(), draft())
+            if (gemini_chat.standalone(prompt) and _provider_chain("shell")[0] == "codex"
+                    and prefs.is_skill_enabled("quick")):
+                # Resolve continuity before sending even the current question.
+                # Only the normal router ever receives history or dispatches tools.
+                continuity = await continuity_check()
+                if continuity in {None, "new_task"}:
+                    start = time.monotonic()
+                    answer, reason = await gemini_chat.ask(prompt)
+                    timings["gemini_status"] = reason
+                    timings["gemini_ms"] = round((time.monotonic() - start) * 1000)
+                    if reason not in {"configuration", "cooldown"}:
+                        _brains.append(f"gemini:{gemini_chat.MODEL}")
+                        timings["model_calls"] += 1
+                        timings["model_ms"] += timings["gemini_ms"]
+                    if answer:
+                        candidate_reply = {"action": "done", "response_kind": "explanation",
+                                           "reply": answer}
+                    elif reason != "handoff":
+                        candidate_reply = await draft()
+            else:
+                # The ordinary compact draft can use context while Jev runs.
+                continuity, candidate_reply = await asyncio.gather(continuity_check(), draft())
             if (continuity in {"correction", "retry", "continuation"}
                     or not general_chat.answer_only(candidate_reply)):
                 candidate_reply = None

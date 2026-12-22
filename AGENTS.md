@@ -60,6 +60,23 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Automatic Gemini answers in General (December 22).** On the owner's Mac,
+`GAJALA_GEMINI_CHAT=1` opts into Gemini 3.1 Flash-Lite for short standalone
+knowledge questions. The key is stored separately by `scripts/set-gemini-chat-key`.
+Only the current question and fixed instructions go to Google's API. Local
+filters are heuristic and cannot detect every private detail. Contextual turns,
+quoted replies, files, coding and actions retain the usual routing. In chats
+with history the continuity check runs before transmission. Gemini can answer
+or defer to the full router. It cannot supply executable tool calls.
+Quota errors pause requests for 60 seconds. Transport failures pause for
+30 seconds. A four-second deadline bounds the attempt. Codex takes over with
+the original chat context. Run diagnostics include `gemini_status`, `gemini_ms`
+and the fallback category. Set the flag to 0 and restart to disable automatic
+routing. Explicit `/quick` stays answer-only and isolated on both providers.
+The prior synthetic benchmark measured a 1.052 s median for seven Gemini
+answers and three successful handoffs. It did not assess factual accuracy.
+857 server tests passed with simulated HTTP errors and cooldown recovery.
+
 **General chat latency (December 22).** Straightforward conversation in
 General uses the configured model with the same conversation package, persona
 and a smaller answer-only prompt. Jev continuity runs alongside the draft.
@@ -76,7 +93,7 @@ Six paired synthetic conversations with Jev had medians of 8.12 vs 7.08 s.
 Provider timing varies. Results exclude phone transport. The optional
 `scripts/benchmark-gemini-chat.py` only sends fixed synthetic examples.
 `python3 scripts/set-gemini-chat-key` stores a separate private benchmark key.
-No Gemini API key or benchmark result changes the active chat provider.
+Saving a key alone never changes ordinary chat routing.
 
 **Routing latency improvements (December 22, based on release 93).**
 Exact standalone requests for reminder lists, queue views, project information,
@@ -737,6 +754,14 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Automatic standalone questions.** Added opt-in Gemini
+  routing in General, Codex fallback and rate-limit recovery. Covered
+  conversation continuity, request isolation, rollback and tool boundaries.
+
+- 2026-12-22 — **Optional public questions via Gemini.** Added a
+  single-question transport, explicit quick command, Gemini error handling
+  and 28 tests using simulated responses.
 
 - 2026-12-22 — **General chat latency.** Added parallel continuity checks,
   compact conversation prompts, direct presence acknowledgements and fallback

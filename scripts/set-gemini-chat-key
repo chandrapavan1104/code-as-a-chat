@@ -23,7 +23,7 @@ def main():
             os.replace(f.name, path)
         finally:
             Path(f.name).unlink(missing_ok=True)
-    print("Saved for testing. Live chats are unchanged.")
+    print("Key saved. Automatic questions use this key when GAJALA_GEMINI_CHAT=1.")
 
 
 if __name__ == "__main__":
