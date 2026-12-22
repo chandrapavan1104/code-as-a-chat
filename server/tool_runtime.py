@@ -86,11 +86,24 @@ def _inspect(args, session):
     return {'project': str(root), 'exists': root.is_dir(),
             'entries': sorted(p.name for p in root.iterdir() if not p.name.startswith('.'))[:100]}
 
+
+def _deployment(args, session):
+    from server.db import deployment_store
+
+    root = workspace.resolve(args.project) if args.project else workspace.active()
+    if root is None:
+        raise ValueError('Project was not uniquely resolved; clarify the target')
+    try:
+        return {'project': root.name, **deployment_store.recorded_status(root)}
+    except sqlite3.Error:
+        raise ValueError('The local deployment ledger is unavailable') from None
+
 TOOLS = {s.name: s for s in (
     ToolSpec('context.read_message', 'Retrieve exact historical message by ID with source provenance.', MessageInput, _message),
     ToolSpec('context.search', 'Search owned messages; results are excerpts, retrieve exact selected source.', SearchInput, _search),
     ToolSpec('context.read_file', 'Read a text source inside the active project; hidden/credential files excluded.', FileInput, _file),
     ToolSpec('project.inspect', 'Inspect the bound project without switching conversations.', ProjectInput, _inspect),
+    ToolSpec('project.deployment', 'Read recorded deployment attempts and runtime verification for a project without changing it.', ProjectInput, _deployment),
 )}
 
 class ToolAdapter:

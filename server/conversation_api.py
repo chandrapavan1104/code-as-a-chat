@@ -62,11 +62,19 @@ def conversations(client_id: str):
 @router.get('/assistant/capabilities')
 def capabilities():
     from server import domain_skills, tool_runtime, prefs
+    from server import playbooks, playbook_turn
     from server.skills import registry
     return {'skills': domain_skills.manifest(), 'tools': tool_runtime.manifest(),
+            'playbooks': playbooks.names(), 'playbook_mode': playbook_turn.mode(),
             'legacy_adapters': [{'name': name, 'enabled': prefs.is_skill_enabled(name),
                                  'input_schema': {'type': 'string'}, 'availability': 'unprobed'}
                                 for name in registry if name != 'shell']}
+
+
+@router.get('/assistant/playbooks/review')
+def playbook_review(limit: int = 200):
+    from server.playbook_review import build_report
+    return build_report(limit)
 
 
 @router.get('/assistant/operations')

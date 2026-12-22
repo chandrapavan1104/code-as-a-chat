@@ -60,6 +60,21 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Gajala playbooks (December 22).** Interactive shell turns can use one of
+24 reviewed procedures from `server/playbooks`. Local selection considers the
+request and quoted or recent user context. On a miss the router can read one
+named procedure. Fast commands retain their direct path. Known intent conflicts
+are checked before dispatch, and partial device results retain executor evidence.
+Existing permissions and confirmations still apply. The read-only
+`project.deployment` tool distinguishes verified runtime releases from merges.
+Authenticated `/api/assistant/capabilities` includes mode and catalog.
+`/api/assistant/playbooks/review` aggregates routing, failures and correction
+signals for manual review. Suggestions never edit procedures. Set
+`GAJALA_PLAYBOOK_MODE` to `live` (default), `shadow` (record local choices and
+would-block events only, existing execution continues) or `off`, then restart.
+695 server tests pass. Device actions were simulated. Routing replays measure
+first choices only and live task completion still needs observation.
+
 **Claude login stability (December 15).** The Mac's shared Claude CLI login kept
 being revoked. Many server-started Claude runs (coding, trading, catalog, quota,
 Night Shift) renewed the same single-use refresh token, and parallel renewals
@@ -686,6 +701,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Reviewed playbooks for interactive turns.** Added 24
+  procedures, pre-dispatch checks, physical outcome handling, recorded release
+  lookup and aggregate review. No phone update or database migration required.
 
 - 2026-12-15 — **Long-lived Claude token for server runs.** Stops server runs
   racing on the shared keychain login; connector runs keep the keychain login

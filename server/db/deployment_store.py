@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 DB_PATH = Path.home() / ".codeasachat" / "deployments.db"
@@ -26,6 +27,60 @@ def canonical_repo(repo: str) -> str:
     except Exception:
         pass
     return str(path)
+
+
+def _status_row(row: sqlite3.Row) -> dict:
+    record = {key: row[key] for key in (
+        "id", "ref_id", "before_sha", "deployed_sha", "state", "created_at", "updated_at"
+    )}
+    for key in ("before_sha", "deployed_sha"):
+        value = record[key]
+        if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value):
+            record[key] = None
+    if record["state"] not in (*ACTIVE, "live", "push_failed", "failed", "rolled_back"):
+        record["state"] = "unknown"
+    record["server_touched"] = bool(row["server_touched"])
+    record["runtime_verified"] = bool(
+        record["server_touched"] and record["deployed_sha"]
+        and record["state"] in {"live", "push_failed"}
+    )
+    return record
+
+
+def recorded_status(path: Path) -> dict:
+    """Project-scoped ledger evidence. Never start SQLite migration or query live health."""
+    result = dict(active=None, last_live=None, latest_attempt=None, last_verified_runtime=None)
+    if not DB_PATH.is_file():
+        return result
+    repo = canonical_repo(str(path))
+    with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        if not conn.execute("PRAGMA table_info(deployments)").fetchone():
+            return result
+        marks = ", ".join("?" for _ in ACTIVE)
+        for row in conn.execute(f"""
+            WITH project AS (
+                SELECT id, ref_id, before_sha, deployed_sha, state, server_touched,
+                       created_at, updated_at
+                FROM deployments WHERE repo = ?
+            )
+            SELECT 'latest_attempt' AS slot, * FROM project
+                WHERE id = (SELECT MAX(id) FROM project)
+            UNION ALL
+            SELECT 'active', * FROM project
+                WHERE id = (SELECT MAX(id) FROM project WHERE state IN ({marks}))
+            UNION ALL
+            SELECT 'last_live', * FROM project
+                WHERE id = (SELECT MAX(id) FROM project WHERE state = 'live')
+            UNION ALL
+            SELECT 'last_verified_runtime', * FROM project
+                WHERE id = (
+                    SELECT MAX(id) FROM project WHERE server_touched = 1
+                    AND state IN ('live', 'push_failed') AND deployed_sha IS NOT NULL
+                )
+        """, (repo, *ACTIVE)):
+            result[row["slot"]] = _status_row(row)
+    return result
 
 
 @contextmanager

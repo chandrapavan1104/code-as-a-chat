@@ -355,7 +355,9 @@ def test_notification_reply_approves_through_the_api(trading):
     ticket = run(desk.propose(buy()))
     notif = next(n for n in notifications_store.list() if n["type"] == "trade_ticket")
     assert notif["needs_response"] and notif["ref_id"] == ticket["id"]
-    result = run(api_v2.notifications_respond(notif["id"], api_v2.NotifResponse(response="approve")))
+    # Direct calls bypass FastAPI's conversion of an absent Header to None.
+    result = run(api_v2.notifications_respond(
+        notif["id"], api_v2.NotifResponse(response="approve"), x_shell_device=None))
     assert result["ticket"]["status"] == "filled"
 
 
