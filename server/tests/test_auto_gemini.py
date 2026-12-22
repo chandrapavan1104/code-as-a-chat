@@ -139,6 +139,20 @@ def test_codex_fallback_with_context_and_reason(failure, reason):
         assert chat("How does a rainbow form?")[0] == "Recovered"
 
 
+@pytest.mark.parametrize("hint", ["continuation", "correction", "retry", None])
+def test_contextual_question_only_needs_one_codex_call(hint):
+    chat()
+    jev.continuity.return_value = hint
+    answer, trace = chat("Why does that happen? Explain in one sentence.")
+    assert answer == "Codex answer"
+    assert httpx.AsyncClient.post.await_count == codex_router.decide.await_count == 1
+    assert trace["context"]["routing_timings"]["model_calls"] == 1
+    system, message, *_ = codex_router.decide.await_args.args
+    assert "Raindrops refract light." in message
+    if hint:
+        assert system == "full router" and "CONTINUITY HINT" in message
+
+
 def test_explicit_quick_fallback_is_also_isolated():
     from server.skills.quick import QuickSkill
     store.append_turn(SID, "user", "Previous message")
