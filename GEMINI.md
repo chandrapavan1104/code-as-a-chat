@@ -60,6 +60,13 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Follow-up latency (December 22).** Release #96's live synthetic chat
+routed two standalone questions to Gemini in 1.9 and 2.1 seconds. The
+intervening follow-up used Codex twice in 15.2 seconds. Questions referring
+back with words such as “that” now resolve continuity before drafting.
+Confirmed continuations, corrections and retries go straight to full context.
+861 server tests passed including one-call coverage for that exchange.
+
 **Automatic Gemini answers in General (December 22).** On the owner's Mac,
 `GAJALA_GEMINI_CHAT=1` opts into Gemini 3.1 Flash-Lite for short standalone
 knowledge questions. The key is stored separately by `scripts/set-gemini-chat-key`.
@@ -754,6 +761,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Contextual question latency.** Avoided a discarded Codex
+  draft on likely follow-ups. Preserved the ordinary compact route when
+  continuity is uncertain and retained prior Gemini replies in Codex context.
 
 - 2026-12-22 — **Automatic standalone questions.** Added opt-in Gemini
   routing in General, Codex fallback and rate-limit recovery. Covered

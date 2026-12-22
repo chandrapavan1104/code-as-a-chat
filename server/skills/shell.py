@@ -1131,7 +1131,13 @@ class ShellSkill(Skill):
             return await finish(reply, "done", reviewed=False)
         if casual and not package.get("projection_failed") and not package.get("truncated"):
             timings["compact"] = True
-            if (gemini_chat.standalone(prompt) and _provider_chain("shell")[0] == "codex"
+            if prior and general_chat.references_prior(prompt):
+                # A continuation must use the full router. Wait for the hint
+                # instead of paying for a compact draft that would be discarded.
+                continuity = await continuity_check()
+                if continuity in {None, "new_task"}:
+                    candidate_reply = await draft()
+            elif (gemini_chat.standalone(prompt) and _provider_chain("shell")[0] == "codex"
                     and prefs.is_skill_enabled("quick")):
                 # Resolve continuity before sending even the current question.
                 # Only the normal router ever receives history or dispatches tools.

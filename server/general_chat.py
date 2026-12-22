@@ -73,11 +73,15 @@ def eligible(prompt, *, general, playbook, domains, reply, work, prior):
     if not _QUESTION.match(text) or _NEEDS_ROUTER.search(text):
         return False
     # Ambiguous follow-ups to an action stay on the regular path.
-    if re.search(r"\b(it|that|this|those|these|they|them)\b", text):
+    if references_prior(text):
         last_user = next((r["content"] for r in reversed(prior) if r.get("role") == "user"), "")
         if not last_user or _NEEDS_ROUTER.search(last_user.lower()) or playbooks.select(last_user):
             return False
     return True
+
+
+def references_prior(text):
+    return bool(re.search(r"\b(it|that|this|those|these|they|them)\b", text, re.I))
 
 
 def knowledge_question(text):
