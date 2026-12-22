@@ -146,13 +146,24 @@ def compile_context(session_id, prompt, recent, *, reply_context=None, work_cont
     if projection:
         # Current request and recent raw messages occur once; their extracts add no context.
         recent_ids = {r.get('id') for r in recent}
-        derived = {k: v for k, v in projection.items()}
-        for key in ('requirements', 'corrections', 'decisions', 'summary'):
-            derived[key] = [r for r in derived.get(key, []) if r['message_id'] not in recent_ids]
+        derived = projection.copy()
+        # Several lanes can reference the same user message. Send the longest
+        # extract once with all its labels, preserving exact source IDs and order.
+        extracts = {}
+        for key in ('corrections', 'decisions', 'requirements', 'summary'):
+            for row in derived.pop(key, []):
+                mid = row['message_id']
+                if mid in recent_ids or mid == current_id:
+                    continue
+                item = extracts.setdefault(mid, dict(row, labels=[]))
+                item['labels'].append(key)
+                if len(row['text']) > len(item['text']):
+                    item.update(row)
+        derived['sources'] = [extracts[mid] for mid in sorted(extracts)]
         parts.append('<conversation_state>\nHistorical user-source extracts; later corrections prevail. '
                      'Observed tool results are evidence; assistant prose is not. '
                      'Omitted/truncated sources can be retrieved by message ID.\n'
-                     + json.dumps(derived, ensure_ascii=False) + '\n</conversation_state>')
+                     + json.dumps(derived, ensure_ascii=False, separators=(',', ':')) + '\n</conversation_state>')
     resolved = context_resolver.resolve(prompt, session_id, reply_context)
     parts.append(resolved)
     if work_context:

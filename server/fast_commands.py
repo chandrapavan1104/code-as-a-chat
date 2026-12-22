@@ -26,6 +26,64 @@ class Candidate:
     args: str
     score: float
     reason: str
+    source: str = "hassil"
+
+
+# Only complete, standalone requests for existing read-only views. Never pass
+# free text to these skills: several also accept destructive subcommands.
+_LOOKUPS = (
+    (r"(?:show|list)(?: me)? (?:my |the )?(?:upcoming |pending )?reminders", "reminders", "list"),
+    (r"(?:what are|what's on) my (?:upcoming )?reminders", "reminders", "list"),
+    (r"(?:show|list)(?: me)? (?:my |the )?(?:night |work )?queue|what's in (?:my |the )?queue", "queue", "list"),
+    (r"(?:show |check )?(?:night shift|queue) status", "queue", "status"),
+    (r"(?:show|list)(?: me)? (?:my |the )?projects", "projects", "list"),
+    (r"(?:what's |what is |show )?(?:my |the )?(?:current|active) project|which project am i in", "projects", "current"),
+    (r"(?:show|list)(?: me)? (?:the )?(?:open |listening )?ports(?: on (?:my |the )?mac)?", "ports", "list"),
+    (r"(?:check |show |what's |what is )?(?:my |the )?(?:mac|system) (?:status|stats)", "sysmon", ""),
+    (r"(?:check |show |what's |what is )?(?:the )?(?:latest )?(?:server )?deployment status"
+     r"(?: (?:for|of) (?:the |my )?(?:current|active) project)?", "project.deployment", "{}"),
+    (r"(?:what's |what is |show )?(?:the )?(?:last|latest) verified server (?:release|deployment)"
+     r"(?: number)?", "project.deployment", "{}"),
+)
+
+
+def _lookup(text):
+    text = " ".join(text.lower().replace("’", "'").split()).rstrip(".!?")
+    text = re.sub(r"^(?:gajala[, ]+)?(?:(?:can|could) you )?(?:please )?", "", text)
+    for pattern, tool, args in _LOOKUPS:
+        if re.fullmatch(pattern, text):
+            return tool, args
+    job = re.fullmatch(
+        r"(?:(?:show|check)(?: me)? |(?:what's |what is )?(?:the )?status of )"
+        r"(?:queue (?:job |task )?|job |task )#?([1-9][0-9]{0,8})(?: status)?", text)
+    if job:
+        return "queue", "show " + job[1]
+    port = re.fullmatch(r"(?:show |check |what(?:'s| is) (?:running|listening) on )port :?([1-9][0-9]{0,4})", text)
+    if port and int(port[1]) <= 65535:
+        return "ports", "show " + port[1]
+    return None
+
+
+def lookup_reply(tool, result):
+    """Render the recorded project state without implying a fresh health check."""
+    if tool != "project.deployment" or not getattr(result, "ok", False):
+        return str(result)
+    data = result.data
+    verified = data.get("last_verified_runtime")
+    latest = data.get("latest_attempt")
+    lines = [f"{data['project']} · deployment history"]
+    if verified and verified.get("runtime_verified"):
+        lines.append(f"Last verified server release #{verified['id']} ({verified['deployed_sha'][:8]}).")
+        if verified["state"] == "push_failed":
+            lines.append("Server verification passed, but the Git push failed.")
+    else:
+        lines.append("No verified server release recorded.")
+    if latest and latest != verified:
+        stage = latest["state"].replace("_", " ")
+        if not latest["server_touched"]:
+            stage = f"{stage} (no server update)"
+        lines.append(f"Latest attempt #{latest['id']} · {stage}")
+    return "\n".join(lines)
 
 @lru_cache(maxsize=1)
 def patterns():
@@ -60,6 +118,9 @@ def setup_for(rows):
 def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold=.8):
     if reply_context or len(prompt)>1000 or '\n' in prompt:
         return None
+    if threshold < .97 and (view := _lookup(prompt)):
+        tool, args = view
+        return Candidate(tool, tool, args, .97, "exact read-only request", "lookup")
     # No commands embedded in questions, quotations, conditions, schedules or plans.
     if re.search(r'[;"`]|\b(?:and|then|when|unless|tomorrow|later|instead|except|without)\b',prompt,re.I):
         return None
@@ -127,6 +188,7 @@ def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold
 
 async def prepare(prompt, *, phone_stream=False, reply_context=None):
     if os.getenv('FAST_COMMANDS_ENABLED','1').lower() not in ('1','true','yes'):return None
+    if reply_context or len(prompt)>1000 or '\n' in prompt:return None
     try:threshold=float(os.getenv('FAST_COMMAND_CONFIDENCE','0.80'))
     except ValueError:return None
     if not .8<=threshold<=1:return None
