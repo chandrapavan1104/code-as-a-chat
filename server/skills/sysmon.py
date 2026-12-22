@@ -1,3 +1,4 @@
+import asyncio
 import psutil
 from server.skills.base import Skill
 from server.skills import register
@@ -11,6 +12,11 @@ class SysmonSkill(Skill):
     agent_doc = "Returns CPU/RAM/disk/processes/battery. args=\"\" (empty)."
 
     async def run(self, prompt: str = "", **kwargs) -> str:
+        # The one-second CPU sample must not stall other chats or phone callbacks.
+        return await asyncio.to_thread(self._snapshot)
+
+    @staticmethod
+    def _snapshot() -> str:
         cpu = psutil.cpu_percent(interval=1)
         mem = psutil.virtual_memory()
         disk = psutil.disk_usage("/")

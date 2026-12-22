@@ -140,7 +140,7 @@ async def _list_view(mine_only: bool = False) -> str:
     return "\n".join(lines)
 
 
-async def _show_view(target: str) -> str:
+async def _show_view(target: str, *, include_command_line: bool = True) -> str:
     target = target.strip().lstrip(":")
     try:
         port = int(target)
@@ -159,8 +159,9 @@ async def _show_view(target: str) -> str:
         out.append(f"ADDRESS: {r['address']}")
         try:
             p = psutil.Process(r["pid"])
-            cmdline = " ".join(p.cmdline()) or p.name()
-            out.append(f"CMDLINE: {_truncate(cmdline, 120)}")
+            if include_command_line:
+                cmdline = " ".join(p.cmdline()) or p.name()
+                out.append(f"CMDLINE: {_truncate(cmdline, 120)}")
             out.append(f"STARTED: {datetime.fromtimestamp(p.create_time()).strftime('%Y-%m-%d %H:%M')}")
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
@@ -251,7 +252,7 @@ class PortsSkill(Skill):
         if cmd == "show":
             if len(args) < 2:
                 return "Usage: /ports show <port>"
-            return await _show_view(args[1])
+            return await _show_view(args[1], include_command_line=not kwargs.get("direct_lookup"))
         if cmd == "kill":
             return await _kill_view(" ".join(args[1:]))
 

@@ -954,6 +954,7 @@ class ShellSkill(Skill):
         _brains_var.set([])   # fresh per turn; see _BrainLog
         run_usage.start()     # tokens/cost for this turn only
         run_id = _run_start(session_id, prompt)
+        timings = {"model_ms": 0, "model_calls": 0, "review_ms": 0}
         from server.playbook_turn import PlaybookTurn
         playbook = PlaybookTurn.prepare(prompt, recent, kwargs.get("reply_context"))
         # Announce the trace id up front, not at the end: if the stream drops
@@ -962,10 +963,16 @@ class ShellSkill(Skill):
         await _emit(on_event, {"type": "run", "run_id": run_id,
                                "project": workspace.name()})
 
+        async def review(text: str) -> bool:
+            started = time.monotonic()
+            try:
+                return await jev.unsupported_success(prompt, text, scratchpad)
+            finally:
+                timings["review_ms"] += round((time.monotonic() - started) * 1000)
+
         async def finish(text: str, reason: str, *, reviewed: bool | None = None) -> str:
             from server.outcomes import completion_status, OBSERVED_CLAIM, UNFINISHED
-            rejected = (await jev.unsupported_success(prompt, text, scratchpad)
-                        if reviewed is None else reviewed)
+            rejected = await review(text) if reviewed is None else reviewed
             status = completion_status(text, reason, scratchpad, rejected, response_kind=response_kind)
             if reason == "playbook_blocked":
                 status = "unverified"
@@ -1008,22 +1015,29 @@ class ShellSkill(Skill):
                     from server.db import agent_runs_store
                     agent_runs_store.annotate(run_id, **conversation.diagnostics(),
                         **playbook.diagnostics(status),
+                        routing_timings=timings,
                         fallback_reason=brain_health.fallback_note() if '->' in _brains.summary() else '')
             except Exception:
                 _log.exception('Conversation outcome projection unavailable')
             return text
 
         from server import fast_commands, prefs, tool_runtime
+        prepare_start = time.monotonic()
         candidate = await fast_commands.prepare(
             prompt, phone_stream=bool(kwargs.get("phone_stream") and on_event),
             reply_context=kwargs.get("reply_context"))
+        if candidate and candidate.source == "lookup" and (
+                not session_id or "PREVIOUS RESULT:" in (kwargs.get("work_context") or "")
+                or candidate.tool not in self.DELEGATE_SKILLS):
+            candidate = None
+        timings["fast_match_ms"] = round((time.monotonic() - prepare_start) * 1000)
         if candidate and playbook.check(prompt, candidate.tool, candidate.args, scratchpad):
             candidate = None
         if candidate and prefs.is_skill_enabled(candidate.tool):
-            skill = get_skill(candidate.tool)
+            skill = get_skill(candidate.tool) or tool_runtime.adapter(candidate.tool)
             if skill is not None:
                 args = playbook.arguments(prompt, candidate.tool, candidate.args)
-                _brains.append(f"hassil:{candidate.capability}:{candidate.score:.2f}")
+                _brains.append(f"{candidate.source}:{candidate.capability}:{candidate.score:.2f}")
                 await _emit(on_event, {"type":"routing", "path":"fast", "confidence":candidate.score,
                     "capability":candidate.capability, "reason":candidate.reason})
                 await _emit(on_event, {"type":"step", "n":1, "tool":candidate.tool,
@@ -1036,11 +1050,16 @@ class ShellSkill(Skill):
                         request_id=kwargs.get("request_id"),source_prompt=prompt,
                         work_context=kwargs.get("work_context") or "",project=kwargs.get("project"),
                         on_event=on_event if kwargs.get("phone_stream") else None,
-                        phone_stream=bool(kwargs.get("phone_stream")))
+                        phone_stream=bool(kwargs.get("phone_stream")),
+                        direct_lookup=candidate.source == "lookup")
                 except Exception as exc:
                     # Execution may have happened. Never fall through and repeat it.
                     raw_result = SkillResult("unverified",f"The command outcome is unverified: {exc}. It was not retried.")
-                result = raw_result.message if isinstance(raw_result,SkillResult) else str(raw_result)
+                result = str(raw_result)
+                if candidate.source == "lookup":
+                    result = fast_commands.lookup_reply(candidate.tool, raw_result)
+                    # Saved titles and reminders are data, never app control frames.
+                    result = re.sub(r"\[(?=(?:\[?(?:move|switch|ask)|file|image):)", "［", result, flags=re.I)
                 status = raw_result.status if isinstance(raw_result,SkillResult) else _result_status(result)
                 structured = raw_result.as_dict() if isinstance(raw_result,SkillResult) else None
                 elapsed_ms = int((time.monotonic()-started)*1000)
@@ -1058,13 +1077,21 @@ class ShellSkill(Skill):
                 return await finish(result,"done" if ok else "tool_failed",reviewed=False)
 
         from server import conversation, domain_skills
+        context_start = time.monotonic()
         package = conversation.compile_context(session_id, prompt, recent,
             reply_context=kwargs.get('reply_context'), work_context=kwargs.get('work_context', ''))
         context_block = package['text'] + domain_skills.guidance(prompt)
         if run_id:
             from server.db import agent_runs_store
             agent_runs_store.annotate(run_id, **conversation.diagnostics(package))
-        continuity = await jev.continuity(prompt, recent)
+        timings["context_ms"] = round((time.monotonic() - context_start) * 1000)
+        # HTTP stores the current message before dispatch. Asking Jev whether
+        # the first message continues itself wastes a network round trip.
+        current_id = memory.current_turn_ids().get("user_message_id")
+        prior = [r for r in recent if not current_id or r.get("id") != current_id]
+        continuity_start = time.monotonic()
+        continuity = await jev.continuity(prompt, prior) if prior else None
+        timings["continuity_ms"] = round((time.monotonic() - continuity_start) * 1000)
         if continuity == "correction":
             playbook.correction = True
         if continuity in {"correction", "retry", "continuation"}:
@@ -1077,52 +1104,59 @@ class ShellSkill(Skill):
         for iteration in range(MAX_ROUNDS):
             if _charged_steps(scratchpad) >= STEP_BUDGET:
                 break
-            # Rebuilt EVERY iteration, not once per turn. These hints state the
-            # current directory; computing them upfront meant that after a
-            # mid-turn switch the agent still read "you are in <old project>"
-            # and switched straight back — a loop that ate whole turns.
-            hints = "\n\n".join(
-                h for h in (self._engine_hint(), self._directory_hint()) if h)
-            agent_input = self._build_agent_input(
-                context_block + playbook.instructions(), prompt, scratchpad, hints)
+            # The old loop paid for a model decision, then unconditionally
+            # replaced it for these handoffs. Keep dispatch and all checks below.
+            decision = self._project_intent_action(prompt, scratchpad)
+            if decision is not None:
+                _brains.append("direct:project")
+            else:
+                # Rebuilt EVERY iteration, not once per turn. These hints state the
+                # current directory; computing them upfront meant that after a
+                # mid-turn switch the agent still read "you are in <old project>"
+                # and switched straight back — a loop that ate whole turns.
+                hints = "\n\n".join(
+                    h for h in (self._engine_hint(), self._directory_hint()) if h)
+                agent_input = self._build_agent_input(
+                    context_block + playbook.instructions(), prompt, scratchpad, hints)
 
-            raw = None
-            last_exc: Exception | None = None
-            for attempt in range(2):   # one retry — the claude CLI occasionally hiccups
-                try:
-                    # Use the configured main router, with a validator
-                    # that escalates to Claude/OpenAI if the output isn't a usable
-                    # decision (so weak local JSON never breaks routing).
-                    raw = await _haiku(
-                        get_agent_system(), agent_input, timeout=HAIKU_TIMEOUT,
-                        task="shell",
-                        validate=_is_usable_decision)
-                    break
-                except Exception as exc:
-                    last_exc = exc
-                    if attempt == 0:
-                        await asyncio.sleep(1.0)
-            if raw is None:
-                # LLM unreachable even after a retry. If earlier steps already ran,
-                # surface what we did instead of dropping it all with an opaque error.
-                if scratchpad:
-                    final = self._partial_summary(
-                        scratchpad, note=f"(couldn't compose a final reply: {last_exc})")
-                else:
-                    final = f"[shell] agent LLM error after {iteration} step(s): {last_exc}"
-                return await finish(final, "llm_error")
+                raw = None
+                last_exc: Exception | None = None
+                for attempt in range(2):   # one retry — the claude CLI occasionally hiccups
+                    try:
+                        # Use the configured main router, with a validator
+                        # that escalates to Claude/OpenAI if the output isn't a usable
+                        # decision (so weak local JSON never breaks routing).
+                        model_start = time.monotonic()
+                        timings["model_calls"] += 1
+                        try:
+                            raw = await _haiku(
+                                get_agent_system(), agent_input, timeout=HAIKU_TIMEOUT,
+                                task="shell",
+                                validate=_is_usable_decision)
+                        finally:
+                            timings["model_ms"] += round((time.monotonic() - model_start) * 1000)
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt == 0:
+                            await asyncio.sleep(1.0)
+                if raw is None:
+                    # LLM unreachable even after a retry. If earlier steps already ran,
+                    # surface what we did instead of dropping it all with an opaque error.
+                    if scratchpad:
+                        final = self._partial_summary(
+                            scratchpad, note=f"(couldn't compose a final reply: {last_exc})")
+                    else:
+                        final = f"[shell] agent LLM error after {iteration} step(s): {last_exc}"
+                    return await finish(final, "llm_error")
 
-            decision = _parse_json_decision(raw)
-            if not decision:
-                # Unfixable JSON — salvage the reply text rather than erroring.
-                final = (_salvage_reply(raw)
-                         or raw.strip()
-                         or "[shell] no response")
-                return await finish(final, "no_action")
-
-            forced = self._project_intent_action(prompt, scratchpad)
-            if forced is not None:
-                decision = forced
+                decision = _parse_json_decision(raw)
+                if not decision:
+                    # Unfixable JSON — salvage the reply text rather than erroring.
+                    final = (_salvage_reply(raw)
+                             or raw.strip()
+                             or "[shell] no response")
+                    return await finish(final, "no_action")
 
             action = decision.get("action")
             # Small routers (esp. local Qwen) sometimes omit/null "action" while
@@ -1149,7 +1183,7 @@ class ShellSkill(Skill):
                     response_kind = 'execution_report' if scratchpad else 'explanation'
                 package['response_kind'] = response_kind
                 final = (decision.get("reply") or "").strip() or "[shell] empty reply"
-                rejected = await jev.unsupported_success(prompt, final, scratchpad)
+                rejected = await review(final)
                 if rejected:
                     if not completion_rechecked:
                         completion_rechecked = True
@@ -1421,10 +1455,12 @@ class ShellSkill(Skill):
         # Clone requests are concrete enough to execute deterministically. The
         # old general router opened the GitHub page, invented a `git` tool, and
         # then claimed success. Projects.clone now owns execution + read-back.
-        clone_url = re.search(
-            r"(?P<url>(?:https?|git|ssh)://[^\s]+|git@[^\s:]+:[^\s]+)", prompt)
-        wants_clone = "clone" in text and clone_url is not None
-        if wants_clone:
+        # Only full commands may skip routing. Mentions, negations and requests
+        # with extra constraints must be interpreted with conversation context.
+        clone_url = re.fullmatch(
+            r"(?:please )?(?:git )?clone\s+(?P<url>(?:https?|git|ssh)://[^\s]+|git@[^\s:]+:[^\s]+)"
+            r"(?P<switch> and switch)?", prompt, re.I)
+        if clone_url:
             previous = next(
                 (s for s in reversed(scratchpad)
                  if s.get("tool") == "projects"
@@ -1432,11 +1468,8 @@ class ShellSkill(Skill):
                 None,
             )
             if previous is None:
-                wants_active = any(term in text for term in (
-                    "switch", "work on", "open project", "create a session",
-                    "start working", "use project"))
                 args = f"clone {clone_url.group('url').rstrip('.,;')}"
-                if wants_active:
+                if clone_url.group('switch'):
                     args += " and switch"
                 return {"action": "call", "tool": "projects", "args": args}
             if previous.get("status") == "succeeded":
@@ -1452,8 +1485,8 @@ class ShellSkill(Skill):
             "continue building", "continue building the project",
             "finish the build", "finish the project",
         }
-        handoff = ("idea" in text and ("passed" in text or "context" in text)
-                   and ("build it" in text or "implement it" in text))
+        handoff = re.fullmatch(
+            r"do you have the project idea passed to you\?? if yes,? (?:build|implement) it", text)
         if text not in build_commands and not handoff:
             return None
 

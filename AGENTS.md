@@ -60,6 +60,24 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Routing latency improvements (December 22, based on release 93).**
+Exact standalone requests for reminder lists, queue views, project information,
+ports, Mac stats and deployment history use existing tools and operation receipts
+directly. The fast-command setting and confidence threshold apply. Quoted or
+ambiguous lookups retain normal routing. The Mac CPU sample runs off the event
+loop. Defined project handoffs skip a discarded routing call. Conversation
+extracts share source text across labels, and Jev checks continuity only when
+there is prior history. Run context includes `routing_timings` in milliseconds
+and a routing call count, with tool durations still recorded per step.
+
+735 tests passed. In an isolated shell benchmark using disposable data, the
+release 93 Luna baseline ran once per prompt. The new route ran 15 times each.
+Deployment status went from 13.79 s to 14.7 ms median, reminder list from 4.44 s
+to 3.7 ms, current project from 7.32 s to 2.8 ms. Queue lookup previously
+reported unavailable after 7.03 s and now read an empty queue in 3.7 ms median.
+All 60 new reads returned the expected result with zero routing model calls.
+These samples exclude app/network transport and do not measure open-ended chat.
+
 **Gajala playbooks (December 22).** Interactive shell turns can use one of
 24 reviewed procedures from `server/playbooks`. Local selection considers the
 request and quoted or recent user context. On a miss the router can read one
@@ -701,6 +719,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Faster standalone lookups and project handoffs.** Added
+  bounded direct reads, timing diagnostics and source deduplication. See
+  `server/tests/test_routing_latency.py` for the routing and safety checks.
 
 - 2026-12-22 — **Reviewed playbooks for interactive turns.** Added 24
   procedures, pre-dispatch checks, physical outcome handling, recorded release
