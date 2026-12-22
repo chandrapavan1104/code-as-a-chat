@@ -944,6 +944,7 @@ class ShellSkill(Skill):
         from server import jev
         completion_rechecked = False
         response_kind = None
+        playbook_reads = 0
         scratchpad: list[dict] = []
         images: list[str] = []   # [image: …] markers gathered from tool outputs
 
@@ -953,6 +954,8 @@ class ShellSkill(Skill):
         _brains_var.set([])   # fresh per turn; see _BrainLog
         run_usage.start()     # tokens/cost for this turn only
         run_id = _run_start(session_id, prompt)
+        from server.playbook_turn import PlaybookTurn
+        playbook = PlaybookTurn.prepare(prompt, recent, kwargs.get("reply_context"))
         # Announce the trace id up front, not at the end: if the stream drops
         # mid-turn the app can still fetch /api/runs/<id> and show what happened
         # instead of a bare "Reconnecting…".
@@ -964,6 +967,8 @@ class ShellSkill(Skill):
             rejected = (await jev.unsupported_success(prompt, text, scratchpad)
                         if reviewed is None else reviewed)
             status = completion_status(text, reason, scratchpad, rejected, response_kind=response_kind)
+            if reason == "playbook_blocked":
+                status = "unverified"
             from server.outcomes import execution_claim
             unsupported_claim = (not scratchpad and execution_claim(text) and
                                  not UNFINISHED.search(text))
@@ -985,6 +990,7 @@ class ShellSkill(Skill):
                         f"project folder.\n\n{text}")
             # Completion review or model fallback can replace the composed
             # response; keep every file/image emitted by a tool reachable.
+            text, status = playbook.verify(scratchpad, text, status)
             text = self._attach_images(text, images)
             from server import ask_cards
             text = ask_cards.normalize(text)
@@ -1001,6 +1007,7 @@ class ShellSkill(Skill):
                 if run_id:
                     from server.db import agent_runs_store
                     agent_runs_store.annotate(run_id, **conversation.diagnostics(),
+                        **playbook.diagnostics(status),
                         fallback_reason=brain_health.fallback_note() if '->' in _brains.summary() else '')
             except Exception:
                 _log.exception('Conversation outcome projection unavailable')
@@ -1010,19 +1017,22 @@ class ShellSkill(Skill):
         candidate = await fast_commands.prepare(
             prompt, phone_stream=bool(kwargs.get("phone_stream") and on_event),
             reply_context=kwargs.get("reply_context"))
+        if candidate and playbook.check(prompt, candidate.tool, candidate.args, scratchpad):
+            candidate = None
         if candidate and prefs.is_skill_enabled(candidate.tool):
             skill = get_skill(candidate.tool)
             if skill is not None:
+                args = playbook.arguments(prompt, candidate.tool, candidate.args)
                 _brains.append(f"hassil:{candidate.capability}:{candidate.score:.2f}")
                 await _emit(on_event, {"type":"routing", "path":"fast", "confidence":candidate.score,
                     "capability":candidate.capability, "reason":candidate.reason})
                 await _emit(on_event, {"type":"step", "n":1, "tool":candidate.tool,
-                    "args":candidate.args[:200], "project":workspace.name(),
-                    "label":_step_label(candidate.tool,candidate.args)})
+                    "args":args[:200], "project":workspace.name(),
+                    "label":_step_label(candidate.tool,args)})
                 started = time.monotonic()
                 try:
                     raw_result = await tool_runtime.execute(
-                        skill,candidate.tool,candidate.args,session_id=session_id,
+                        skill,candidate.tool,args,session_id=session_id,
                         request_id=kwargs.get("request_id"),source_prompt=prompt,
                         work_context=kwargs.get("work_context") or "",project=kwargs.get("project"),
                         on_event=on_event if kwargs.get("phone_stream") else None,
@@ -1034,12 +1044,12 @@ class ShellSkill(Skill):
                 status = raw_result.status if isinstance(raw_result,SkillResult) else _result_status(result)
                 structured = raw_result.as_dict() if isinstance(raw_result,SkillResult) else None
                 elapsed_ms = int((time.monotonic()-started)*1000)
-                scratchpad.append({"tool":candidate.tool,"args":candidate.args,"result":result,
+                scratchpad.append({"tool":candidate.tool,"args":args,"result":result,
                     "status":status,"structured":structured,"charged":True})
                 images.extend(_IMAGE_MARKER_RE.findall(result))
                 images.extend(_FILE_MARKER_RE.findall(result))
                 ok = status in ("succeeded","unknown")
-                _run_step(run_id,1,candidate.tool,candidate.args,result,
+                _run_step(run_id,1,candidate.tool,args,result,
                     charged=True,duration_ms=elapsed_ms,ok=ok)
                 await _emit(on_event,{"type":"step_result","n":1,"tool":candidate.tool,
                     "ok":ok,"status":status,"outcome":structured,"charged":True,
@@ -1055,6 +1065,8 @@ class ShellSkill(Skill):
             from server.db import agent_runs_store
             agent_runs_store.annotate(run_id, **conversation.diagnostics(package))
         continuity = await jev.continuity(prompt, recent)
+        if continuity == "correction":
+            playbook.correction = True
         if continuity in {"correction", "retry", "continuation"}:
             context_block += (
                 f"\nCONTINUITY HINT: This message is likely a {continuity}. "
@@ -1072,7 +1084,7 @@ class ShellSkill(Skill):
             hints = "\n\n".join(
                 h for h in (self._engine_hint(), self._directory_hint()) if h)
             agent_input = self._build_agent_input(
-                context_block, prompt, scratchpad, hints)
+                context_block + playbook.instructions(), prompt, scratchpad, hints)
 
             raw = None
             last_exc: Exception | None = None
@@ -1125,6 +1137,12 @@ class ShellSkill(Skill):
                 decision["tool"] = action
                 action = "call"
 
+            if action == "done" and not scratchpad:
+                read = playbook.missing_read(prompt)
+                if read and read[0] in self.DELEGATE_SKILLS:
+                    action = "call"
+                    decision = {"tool": read[0], "args": read[1]}
+
             if action == "done":
                 response_kind = decision.get('response_kind')
                 if response_kind not in {'explanation', 'proposal', 'execution_report'}:
@@ -1154,8 +1172,26 @@ class ShellSkill(Skill):
             if action == "call":
                 tool_name = _decision_text(decision.get("tool"))
                 tool_args, repaired = _coerce_args(decision.get("args"), tool_name)
+                if tool_name == "playbook" and playbook.mode == "live":
+                    playbook_reads += 1
+                    if playbook_reads > 1:
+                        return await finish("I couldn't identify a reliable procedure for that request.",
+                                            "playbook_blocked", reviewed=False)
+                    if playbook.load(tool_args.strip()):
+                        continue
+                    context_block += "\nUse the available execution tools directly. No further playbook reads."
+                    continue
+                tool_args = playbook.arguments(prompt, tool_name, tool_args)
+                blocked = playbook.check(prompt, tool_name, tool_args, scratchpad)
+                if blocked:
+                    if len(playbook.guards) >= 2:
+                        return await finish("I stopped before the proposed action. " + blocked,
+                                            "playbook_blocked", reviewed=False)
+                    context_block += "\nACTION BLOCKED before execution. " + blocked
+                    continue
                 if tool_name in {"claude", "codex", "antigravity"}:
-                    tool_args += ('\n\n<conversation_context>\n' + package['text'] +
+                    guidance = playbook.instructions() if playbook.name else ""
+                    tool_args += ('\n\n<conversation_context>\n' + package['text'] + guidance +
                                   '\n</conversation_context>\nCURRENT USER REQUEST:\n' + prompt)
 
                 # An exact repeat of an earlier call adds no information. It used
