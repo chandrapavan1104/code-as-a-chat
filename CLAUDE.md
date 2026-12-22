@@ -60,6 +60,19 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Optional Gemini benchmark and explicit quick questions (December 22).**
+The free Gemini 3.1 Flash-Lite API answered seven synthetic public conversation
+prompts in a median 1.052 s and returned all three current-data or action
+requests for handoff. The benchmark checks routing and response presence.
+It does not score factual accuracy. The separate `/quick <public question>`
+skill is excluded from agent routing. Only the question and static instructions
+go to the provider. Quotes, attachments, common sensitive input and contextual
+requests are excluded. Local filters cannot identify all personal information.
+Use only for public, non-sensitive text. Ordinary conversations stay with
+the existing router. Gemini requests have a four-second timeout and cooldown
+after errors. A handoff advises using ordinary chat and never starts an action.
+The standalone benchmark shares the request format. 810 tests passed.
+
 **General chat latency (December 22).** Straightforward conversation in
 General uses the configured model with the same conversation package, persona
 and a smaller answer-only prompt. Jev continuity runs alongside the draft.
@@ -76,7 +89,7 @@ Six paired synthetic conversations with Jev had medians of 8.12 vs 7.08 s.
 Provider timing varies. Results exclude phone transport. The optional
 `scripts/benchmark-gemini-chat.py` only sends fixed synthetic examples.
 `python3 scripts/set-gemini-chat-key` stores a separate private benchmark key.
-No Gemini API key or benchmark result changes the active chat provider.
+Saving a key alone never changes ordinary chat routing.
 
 **Routing latency improvements (December 22, based on release 93).**
 Exact standalone requests for reminder lists, queue views, project information,
@@ -737,6 +750,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Optional public questions via Gemini.** Added a
+  single-question transport, explicit quick command, Gemini error handling
+  and 28 tests using simulated responses.
 
 - 2026-12-22 — **General chat latency.** Added parallel continuity checks,
   compact conversation prompts, direct presence acknowledgements and fallback

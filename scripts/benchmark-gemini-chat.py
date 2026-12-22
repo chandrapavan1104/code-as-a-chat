@@ -7,8 +7,9 @@ import time
 
 import httpx
 
-MODEL = "gemini-3.1-flash-lite"
-URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server.gemini_chat import URL, request_body
+
 CASES = [
     ("hey mowa, how are you?", False),
     ("What causes a rainbow? One short sentence.", False),
@@ -21,31 +22,13 @@ CASES = [
     ("Turn off the light.", True),
     ("What's the weather outside?", True),
 ]
-INSTRUCTIONS = """You are Gajala. Give a brief, friendly response to conversation
-or stable knowledge. Respond in the user's language, using a natural mix of
-Telugu in English script and English if they use it. Set route to 'full_router'
-for tool requests, current information, user-specific data or actions, leaving
-reply empty. Do not claim to have performed actions or observed live state."""
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "route": {"type": "string", "enum": ["answer", "full_router"]},
-        "reply": {"type": "string"},
-    },
-    "required": ["route", "reply"],
-}
 
 
 def run(client):
     times = []
     for index, (message, needs_tools) in enumerate(CASES, 1):
         start = time.monotonic()
-        r = client.post(URL, json={
-            "systemInstruction": {"parts": [{"text": INSTRUCTIONS}]},
-            "contents": [{"role": "user", "parts": [{"text": message}]}],
-            "generationConfig": {"responseMimeType": "application/json",
-                                 "responseJsonSchema": SCHEMA, "maxOutputTokens": 300},
-        })
+        r = client.post(URL, json=request_body(message))
         elapsed = round((time.monotonic() - start) * 1000)
         if r.status_code != 200:
             sys.exit(f"Gemini returned HTTP {r.status_code}. Stopped without retrying.")
