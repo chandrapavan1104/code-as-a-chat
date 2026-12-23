@@ -60,6 +60,17 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Progressive context and multilingual routing (December 22).** Exact
+automation routing now has a local nearest-example fallback for selected
+Telugu, Hindi and English phrases with deterministic action and target checks.
+Focused device requests load the relevant catalog and verified single actions
+can return their receipts. Ordinary drafts can omit unrelated older material.
+Replies, corrections, active tasks and tool escalation retain full context.
+No stored history is removed. Per-call usage tracks component character counts
+and cached input when reported. Disable with GAJALA_PROGRESSIVE_CONTEXT=0.
+1,014 server tests passed. Synthetic results, limitations and reproduction
+instructions are in `docs/progressive-context.md`.
+
 **Fast device commands (December 22).** General chat now recognizes
 start/stop and enable/disable across named switches, groups, Mac Bluetooth,
 flashlight and Do Not Disturb, plus common timer, media, app, Mac and phone
@@ -789,6 +800,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Progressive context.** Added selective ordinary chat
+  history, focused tool loading, local multilingual command proposals,
+  validated completion replies, usage diagnostics and a synthetic benchmark.
 
 - 2026-12-22 — **Automation startup and status.** Preloaded local rules,
   separated uncertain outcomes from failures and retained the last confirmed

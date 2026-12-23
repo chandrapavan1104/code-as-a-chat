@@ -294,7 +294,7 @@ PERSONA — WHO YOU ARE (applies ONLY to the "reply" text, never to tool args):
 """
 
 
-def _build_tool_catalog() -> str:
+def _build_tool_catalog(only=None) -> str:
     """Assemble the agent's tool catalog from each skill's manifest agent_doc.
     Built from the live registry, so dropping a new skill file makes it
     agent-visible automatically — no edit here. Filters out disabled skills."""
@@ -302,6 +302,8 @@ def _build_tool_catalog() -> str:
     from server import prefs
     lines = []
     for name in sorted(registry):
+        if only and name != only:
+            continue
         sk = registry[name]
         if name == "shell" or not getattr(sk, "expose_to_agent", True):
             continue
@@ -312,6 +314,8 @@ def _build_tool_catalog() -> str:
         lines.append(f'- "{name}": {doc}')
     from server import tool_runtime
     for spec in tool_runtime.TOOLS.values():
+        if only and spec.name != only:
+            continue
         lines.append(f'- "{spec.name}": {spec.description} JSON args schema: {json.dumps(spec.schema.model_json_schema())}')
     return "\n".join(lines)
 
@@ -1091,7 +1095,7 @@ class ShellSkill(Skill):
                 reason = "done" if ok else ("unverified" if status == "unverified" else "tool_failed")
                 return await finish(result,reason,reviewed=False)
 
-        from server import conversation, domain_skills, general_chat, gemini_chat
+        from server import conversation, domain_skills, general_chat, gemini_chat, routing_scope
         context_start = time.monotonic()
         package = conversation.compile_context(session_id, prompt, recent,
             reply_context=kwargs.get('reply_context'), work_context=kwargs.get('work_context', ''))
@@ -1116,13 +1120,22 @@ class ShellSkill(Skill):
             start = time.monotonic()
             timings["model_calls"] += 1
             try:
-                return await _haiku(system, agent_input, timeout=HAIKU_TIMEOUT,
-                                    task="shell", validate=_is_usable_decision)
+                with run_usage.prompt_parts(**routing_scope.sections(system, agent_input, prompt)):
+                    return await _haiku(system, agent_input, timeout=HAIKU_TIMEOUT,
+                                        task="shell", validate=_is_usable_decision)
             finally:
                 timings["model_ms"] += round((time.monotonic() - start) * 1000)
 
         async def draft():
-            message = self._build_agent_input(context_block, prompt, scratchpad)
+            draft_context = context_block
+            if routing_scope.enabled() and not domains and not kwargs.get("reply_context"):
+                from server import progressive_context
+                try:
+                    draft_context = progressive_context.select(context_block, prompt)
+                except Exception:
+                    timings["selection_failed"] = True
+                timings["context_chars_saved"] = len(context_block) - len(draft_context)
+            message = self._build_agent_input(draft_context, prompt, scratchpad)
             try:
                 return _parse_json_decision(await propose(general_chat.INSTRUCTIONS + _persona(), message))
             except Exception:
@@ -1154,7 +1167,8 @@ class ShellSkill(Skill):
                 continuity = await continuity_check()
                 if continuity in {None, "new_task"}:
                     start = time.monotonic()
-                    answer, reason = await gemini_chat.ask(prompt)
+                    with run_usage.prompt_parts(system=gemini_chat.INSTRUCTIONS, request=prompt):
+                        answer, reason = await gemini_chat.ask(prompt)
                     timings["gemini_status"] = reason
                     timings["gemini_ms"] = round((time.monotonic() - start) * 1000)
                     if reason not in {"configuration", "cooldown"}:
@@ -1184,6 +1198,13 @@ class ShellSkill(Skill):
                 "For a correction, change the approach instead of repeating the failed one. "
                 "This hint grants no new authorization; the user's words remain authoritative.")
 
+        scope = routing_scope.scope(prompt, playbook, reply=kwargs.get("reply_context"),
+            work=kwargs.get("work_context"), continuity=continuity, package=package)
+        if scope and scope not in self.DELEGATE_SKILLS:
+            scope = None
+        if scope:
+            timings["tool_scope"] = scope
+
         for iteration in range(MAX_ROUNDS):
             if _charged_steps(scratchpad) >= STEP_BUDGET:
                 break
@@ -1192,6 +1213,10 @@ class ShellSkill(Skill):
             decision = self._project_intent_action(prompt, scratchpad)
             if decision is not None:
                 _brains.append("direct:project")
+                scope = None
+            elif scope == "home" and not scratchpad:
+                # Mandatory catalog lookup uses the usual guarded, receipted read.
+                decision = {"action": "call", "tool": "home", "args": "list"}
             elif iteration == 0 and candidate_reply:
                 decision = candidate_reply
             else:
@@ -1199,10 +1224,11 @@ class ShellSkill(Skill):
                 # current directory; computing them upfront meant that after a
                 # mid-turn switch the agent still read "you are in <old project>"
                 # and switched straight back — a loop that ate whole turns.
-                hints = "\n\n".join(
+                hints = "" if scope else "\n\n".join(
                     h for h in (self._engine_hint(), self._directory_hint()) if h)
+                guidance = playbook.instructions() if not scope or playbook.name else ""
                 agent_input = self._build_agent_input(
-                    context_block + playbook.instructions(), prompt, scratchpad, hints)
+                    context_block + guidance, prompt, routing_scope.planning_steps(scope, scratchpad), hints)
 
                 raw = None
                 last_exc: Exception | None = None
@@ -1211,7 +1237,9 @@ class ShellSkill(Skill):
                         # Use the configured main router, with a validator
                         # that escalates to Claude/OpenAI if the output isn't a usable
                         # decision (so weak local JSON never breaks routing).
-                        raw = await propose(get_agent_system(), agent_input)
+                        system = (routing_scope.system(_build_tool_catalog(scope), _persona())
+                                  if scope else get_agent_system())
+                        raw = await propose(system, agent_input)
                         break
                     except Exception as exc:
                         last_exc = exc
@@ -1228,6 +1256,12 @@ class ShellSkill(Skill):
                     return await finish(final, "llm_error")
 
                 decision = _parse_json_decision(raw)
+                if scope and not routing_scope.accepts(scope, decision, prompt, scratchpad):
+                    # Never dispatch a decision outside the provided catalog.
+                    # Replan with the original package and existing receipts.
+                    scope = None
+                    timings["scope_expanded"] = True
+                    continue
                 if not decision:
                     # Unfixable JSON — salvage the reply text rather than erroring.
                     final = (_salvage_reply(raw)
@@ -1478,6 +1512,14 @@ class ShellSkill(Skill):
                     "outcome": structured, "charged": charged,
                     "duration_ms": elapsed_ms, "project": workspace.name(),
                     "summary": (result.splitlines() or [""])[0][:120]})
+                if scope and routing_scope.terminal_receipt(scope, scratchpad):
+                    timings["receipt_reply"] = True
+                    return await finish(result, "done", reviewed=False)
+                if scope and (result_status != "succeeded" or structured and structured.get("changed")):
+                    # A write or uncertain result cannot be replayed by a narrower planner.
+                    if result_status == "unverified" or (structured and structured.get("changed")):
+                        return await finish(result, "unverified", reviewed=False)
+                    scope = None
                 continue
 
             # No recognizable action and nothing to infer. Return a readable reply

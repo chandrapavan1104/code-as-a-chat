@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import tempfile
+import time
 from pathlib import Path
 
 from server import config, run_usage, usage_limits
@@ -37,7 +38,8 @@ def _error(detail: str) -> RuntimeError:
     return RuntimeError("Codex CLI routing request failed")
 
 
-def _reply(stdout: bytes, stderr: bytes, exit_code: int, model: str) -> str:
+def _reply(stdout: bytes, stderr: bytes, exit_code: int, model: str,
+           elapsed_ms: int | None = None) -> str:
     answer = ""
     completed = False
     error = ""
@@ -54,8 +56,13 @@ def _reply(stdout: bytes, stderr: bytes, exit_code: int, model: str) -> str:
         elif kind == "turn.completed":
             completed = True
             usage = event.get("usage") or {}
-            run_usage.add("router", model, input_tokens=usage.get("input_tokens", 0),
-                          output_tokens=usage.get("output_tokens", 0))
+            kwargs = {"input_tokens": usage.get("input_tokens", 0),
+                      "output_tokens": usage.get("output_tokens", 0)}
+            if "cached_input_tokens" in usage:
+                kwargs["cached_input_tokens"] = usage["cached_input_tokens"]
+            if elapsed_ms is not None:
+                kwargs["elapsed_ms"] = elapsed_ms
+            run_usage.add("router", model, **kwargs)
         elif kind in ("error", "turn.failed"):
             error = str(event.get("message") or event.get("error") or "")
             failed |= kind == "turn.failed"
@@ -89,6 +96,7 @@ async def decide(system_prompt: str, message: str, timeout: int, *, routing_deci
         proc = await asyncio.create_subprocess_exec(
             *cmd, "-", cwd=scratch, start_new_session=True, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        started = time.perf_counter()
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(message.encode()), timeout)
         except (TimeoutError, asyncio.CancelledError) as exc:
@@ -100,7 +108,8 @@ async def decide(system_prompt: str, message: str, timeout: int, *, routing_deci
             if isinstance(exc, TimeoutError):
                 raise TimeoutError(f"Codex routing call timed out after {timeout}s") from exc
             raise
-        answer = _reply(stdout, stderr, proc.returncode, model)
+        answer = _reply(stdout, stderr, proc.returncode, model,
+                        elapsed_ms=round((time.perf_counter() - started) * 1000))
         if routing_decision:
             return json.dumps(json.loads(answer)["decision"], ensure_ascii=False)
         return answer
