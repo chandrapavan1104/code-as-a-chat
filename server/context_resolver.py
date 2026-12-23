@@ -40,9 +40,11 @@ def resolve(prompt: str, session_id: str | None, reply_context=None) -> str:
         terms = list(dict.fromkeys(t.lower() for t in re.findall(r'[\w-]{3,}', prompt)
                                    if t.lower() not in _STOP))[:8]
         candidates = {}
+        current_id = store.current_turn_ids().get("user_message_id")
         from server import context_index
         for row in context_index.search(session_id, ' '.join(terms), all_conversations=False, limit=20):
-            candidates[row['id']] = row
+            if row['id'] != current_id:
+                candidates[row['id']] = row
         ranked = sorted(candidates.values(), key=lambda r: (
             sum(t in r['content'].lower() for t in terms), r['ts']), reverse=True)
         known = {r['id'] for r in refs}

@@ -210,6 +210,10 @@ def _normalize(prompt: str) -> str:
     return " ".join(prompt[:_MAX_INPUT].lower().replace("’", "'").split()).strip(" .?!")
 
 
+def private_request(prompt: str) -> bool:
+    return bool(_PRIVATE.search(prompt.lower()))
+
+
 def allows_selection(prompt: str) -> bool:
     """Exclude sensitive or explicitly declined work from any playbook selection."""
     text = _normalize(prompt)

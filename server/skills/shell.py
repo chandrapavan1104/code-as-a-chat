@@ -963,7 +963,12 @@ class ShellSkill(Skill):
         run_id = _run_start(session_id, prompt)
         timings = {"model_ms": 0, "model_calls": 0, "review_ms": 0}
         from server.playbook_turn import PlaybookTurn
-        playbook = PlaybookTurn.prepare(prompt, recent, kwargs.get("reply_context"))
+        from server import project_handoff, playbooks
+        in_project = project_handoff.project_chat(session_id, kwargs.get("project"))
+        metrics = in_project and project_handoff.measurement(prompt) and not playbooks.private_request(prompt)
+        playbook = PlaybookTurn.prepare(
+            project_handoff.unquoted(prompt) if metrics else prompt, recent, kwargs.get("reply_context"))
+        metrics = metrics and project_handoff.eligible(prompt, playbook)
         # Announce the trace id up front, not at the end: if the stream drops
         # mid-turn the app can still fetch /api/runs/<id> and show what happened
         # instead of a bare "Reconnecting…".
@@ -1033,7 +1038,7 @@ class ShellSkill(Skill):
 
         from server import fast_commands, prefs, tool_runtime
         prepare_start = time.monotonic()
-        candidate = await fast_commands.prepare(
+        candidate = None if metrics else await fast_commands.prepare(
             prompt, phone_stream=bool(kwargs.get("phone_stream") and on_event),
             reply_context=kwargs.get("reply_context"))
         if candidate and candidate.source == "lookup" and (
@@ -1152,7 +1157,11 @@ class ShellSkill(Skill):
             reply = ("I’m here. I got your message." if config.AGENT_PERSONA == "professional"
                      else "Unna mava! I got your message.")
             return await finish(reply, "done", reviewed=False)
-        if casual and not package.get("projection_failed") and not package.get("truncated"):
+        if metrics:
+            continuity = None
+            candidate_reply = {"action": "done"}
+            timings["project_measurement"] = True
+        elif casual and not package.get("projection_failed") and not package.get("truncated"):
             timings["compact"] = True
             if prior and general_chat.references_prior(prompt):
                 # A continuation must use the full router. Wait for the hint
@@ -1230,6 +1239,10 @@ class ShellSkill(Skill):
                 agent_input = self._build_agent_input(
                     context_block + guidance, prompt, routing_scope.planning_steps(scope, scratchpad), hints)
 
+                if in_project and not scratchpad:
+                    agent_input += ("\nPROJECT CHAT: select a dedicated skill only if it handles the request. "
+                                    "Otherwise return a done decision for automatic project handoff. "
+                                    "Never use aggregate usage to answer per-request metrics.")
                 raw = None
                 last_exc: Exception | None = None
                 for attempt in range(2):   # one retry — the claude CLI occasionally hiccups
@@ -1288,6 +1301,24 @@ class ShellSkill(Skill):
                     action = "call"
                     decision = {"tool": read[0], "args": read[1]}
 
+            # A no-match decision belongs to the selected backend. Never re-delegate
+            # a failed or uncertain specialist action, or bypass a disabled skill.
+            project_direct = False
+            if in_project and not scratchpad and project_handoff.eligible(prompt, playbook):
+                proposed = _decision_text(decision.get("tool"))
+                available = self.DELEGATE_SKILLS
+                if (action == "done" or (action == "call" and
+                        (proposed in project_handoff.BACKENDS or
+                         (proposed not in available and get_skill(proposed) is None)))):
+                    target = project_handoff.backend(prompt, proposed, available)
+                    if target not in available:
+                        return await finish("The selected project agent is disabled or unavailable. "
+                                            "Choose an enabled agent in the project picker.",
+                                            "tool_failed", reviewed=False)
+                    project_direct = True
+                    action = "call"
+                    decision = {"tool": target, "args": prompt}
+
             if action == "done":
                 response_kind = decision.get('response_kind')
                 if response_kind not in {'explanation', 'proposal', 'execution_report'}:
@@ -1327,14 +1358,19 @@ class ShellSkill(Skill):
                     context_block += "\nUse the available execution tools directly. No further playbook reads."
                     continue
                 tool_args = playbook.arguments(prompt, tool_name, tool_args)
-                blocked = playbook.check(prompt, tool_name, tool_args, scratchpad)
+                blocked = playbook.check(project_handoff.unquoted(prompt) if metrics else prompt,
+                                         tool_name, tool_args, scratchpad)
                 if blocked:
                     if len(playbook.guards) >= 2:
                         return await finish("I stopped before the proposed action. " + blocked,
                                             "playbook_blocked", reviewed=False)
                     context_block += "\nACTION BLOCKED before execution. " + blocked
                     continue
-                if tool_name in {"claude", "codex", "antigravity"}:
+                if project_direct:
+                    timings["project_backend"] = tool_name
+                    _brains.append("project:" + tool_name)
+                    tool_args = project_handoff.envelope(package["text"], prompt, metrics)
+                elif tool_name in {"claude", "codex", "antigravity"}:
                     guidance = playbook.instructions() if playbook.name else ""
                     tool_args += ('\n\n<conversation_context>\n' + package['text'] + guidance +
                                   '\n</conversation_context>\nCURRENT USER REQUEST:\n' + prompt)
@@ -1414,20 +1450,21 @@ class ShellSkill(Skill):
                     continue
 
                 step_no = len(scratchpad) + 1
+                display_args = prompt if project_direct else tool_args
                 if tool_name in {"home", "device", "phone", "mac"} and "automation_route" not in timings:
                     # Count fallbacks for review. Never learn side effects from model output.
                     timings["automation_route"] = "context" if kwargs.get("reply_context") else "router"
                     timings["automation_tool"] = tool_name
                 await _emit(on_event, {
                     "type": "step", "n": step_no, "tool": tool_name,
-                    "args": tool_args[:200], "project": workspace.name(),
+                    "args": display_args[:200], "project": workspace.name(),
                     # `label` stays for older app builds that only read it.
-                    "label": _step_label(tool_name, tool_args)})
+                    "label": _step_label(tool_name, display_args)})
                 started = time.monotonic()
                 try:
                     raw_result = await tool_runtime.execute(
                         skill, tool_name, tool_args, session_id=session_id, source_prompt=prompt,
-                        context_included=tool_name in {"claude", "codex", "antigravity"},
+                        context_included=project_direct or tool_name in {"claude", "codex", "antigravity"},
                         work_context=kwargs.get("work_context") or "",
                         request_id=kwargs.get("request_id"),
                         project=kwargs.get("project"),
@@ -1451,6 +1488,19 @@ class ShellSkill(Skill):
                 # Remember any image a tool produced, before truncation can clip it.
                 images.extend(_IMAGE_MARKER_RE.findall(result))
                 images.extend(_FILE_MARKER_RE.findall(result))
+
+                if project_direct:
+                    ok = result_status in ("succeeded", "unknown")
+                    scratchpad.append({"tool": tool_name, "args": prompt, "result": result,
+                                       "status": result_status, "structured": structured, "charged": True})
+                    _run_step(run_id, step_no, tool_name, prompt, result,
+                              charged=True, duration_ms=elapsed_ms, ok=ok)
+                    await _emit(on_event, {"type": "step_result", "n": step_no, "tool": tool_name,
+                        "ok": ok, "status": result_status, "outcome": structured, "charged": True,
+                        "duration_ms": elapsed_ms, "project": workspace.name(),
+                        "summary": (result.splitlines() or [""])[0][:120]})
+                    reason = "done" if ok else ("unverified" if result_status == "unverified" else "tool_failed")
+                    return await finish(result, reason, reviewed=False)
 
                 # Different-persona skills (e.g. diary/Anna) reply to the user
                 # directly — their voice must never be rewritten by this agent.
