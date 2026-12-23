@@ -1088,7 +1088,8 @@ class ShellSkill(Skill):
                     "ok":ok,"status":status,"outcome":structured,"charged":True,
                     "duration_ms":elapsed_ms,"project":workspace.name(),
                     "summary":(result.splitlines() or [""])[0][:120]})
-                return await finish(result,"done" if ok else "tool_failed",reviewed=False)
+                reason = "done" if ok else ("unverified" if status == "unverified" else "tool_failed")
+                return await finish(result,reason,reviewed=False)
 
         from server import conversation, domain_skills, general_chat, gemini_chat
         context_start = time.monotonic()

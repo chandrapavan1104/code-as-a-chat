@@ -48,7 +48,7 @@ def completion_status(reply: str, reason: str, steps: list[dict],
         return 'failed'
     if re.search(r'please (?:provide|upload)|missing (?:input|image|attachment)', reply, re.I):
         return 'waiting_for_user'
-    if rejected or reason in {'step_limit', 'duplicate_stop', 'no_action'} or UNFINISHED.search(reply):
+    if rejected or reason in {'step_limit', 'duplicate_stop', 'no_action', 'unverified'} or UNFINISHED.search(reply):
         return 'unverified'
     if steps:
         meaningful = [s for s in steps if s.get('charged', True)]

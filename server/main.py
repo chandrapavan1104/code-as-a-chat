@@ -34,6 +34,14 @@ async def lifespan(app: FastAPI):
     assistant_tasks_store.recover_orphans()
     trading_store.init()
     orchestrator.init()
+    # Load the local grammar before the first phone request. This does not
+    # fetch a catalog, contact a model or invoke an executor.
+    try:
+        from server import fast_commands
+        fast_commands.warm_up()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Could not pre-load automation routing")
     research_runner.recover()
     tasks = [
         asyncio.create_task(scheduler_loop()),
