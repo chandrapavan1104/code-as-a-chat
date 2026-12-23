@@ -75,7 +75,8 @@ class _Exchange {
   final String heard;
   String reply;
   final String via; // 'Phone', 'Gajala', 'Offline'
-  _Exchange(this.heard, this.reply, this.via);
+  final String? runId;
+  _Exchange(this.heard, this.reply, this.via, [this.runId]);
 }
 
 class VoiceSheet extends ConsumerStatefulWidget {
@@ -260,7 +261,7 @@ class _VoiceSheetState extends ConsumerState<VoiceSheet>
       // A successful phone/music handoff owns the audio and screen now.
       if (_speakReplies && mounted && !_settingsOpen && !_handedOff) {
         setState(() => _phase = _Phase.speaking);
-        await Voice.instance.speak(exchange.reply);
+        await Voice.instance.speak(exchange.reply, api: ref.read(apiProvider), runId: exchange.runId);
       }
       if (_handedOff || !_foreground) {
         if (mounted) Navigator.of(context).pop();
@@ -377,11 +378,7 @@ class _VoiceSheetState extends ConsumerState<VoiceSheet>
 
     final api = ref.read(apiProvider);
     if (api != null && await api.reachable()) {
-      return _Exchange(
-        heard,
-        await _askGajala(api, heard, generation),
-        'Gajala',
-      );
+      return _askGajala(api, heard, generation);
     }
 
     if (isHomeControlRequest(heard)) {
@@ -409,17 +406,17 @@ class _VoiceSheetState extends ConsumerState<VoiceSheet>
     }
   }
 
-  Future<String> _askGajala(GajalaApi api, String heard, int generation) async {
+  Future<_Exchange> _askGajala(GajalaApi api, String heard, int generation) async {
     final key = await _shellKey(api);
     final ctrl = ref.read(chatControllerProvider(key).notifier);
     await ctrl.ensureLoaded();
     if (!await EverydayVoice.canUseUnlocked() || !_active(generation)) {
-      return 'Unlock your phone and ask again.';
+      return _Exchange(heard, 'Unlock your phone and ask again.', 'Phone');
     }
     if (ref.read(chatControllerProvider(key)).sending) {
       await ctrl.send(heard);
-      return "Gajala's still working on your last request, so I queued this. "
-          'The answer will show in the chat.';
+      return _Exchange(heard, "Gajala's still working on your last request, so I queued this. "
+          'The answer will show in the chat.', 'Gajala');
     }
     final before = ref.read(chatControllerProvider(key)).messages.length;
     await ctrl.send(
@@ -473,9 +470,9 @@ class _VoiceSheetState extends ConsumerState<VoiceSheet>
           (m) => const {'bot', 'error', 'system'}.contains(m.role),
           orElse: () => state.messages.last,
         );
-    return reply.text.isEmpty
+    return _Exchange(heard, reply.text.isEmpty
         ? 'Done — the details are in the chat.'
-        : reply.text;
+        : reply.text, 'Gajala', reply.role == 'bot' ? reply.runId : null);
   }
 
   void _openChat() {
@@ -795,7 +792,13 @@ class _VoiceSettingsState extends ConsumerState<_VoiceSettings> {
       ),
       child: Column(
         children: [
-          VoicePicker(preferences: Voice.instance.preferences),
+          const ReplyVoicePicker(),
+          ExpansionTile(
+            title: const Text('Offline voice'),
+            subtitle: const Text('Fallback and lock-screen speech'),
+            childrenPadding: const EdgeInsets.all(12),
+            children: [VoicePicker(preferences: Voice.instance.preferences)],
+          ),
           const MusicAccessTile(),
           ListTile(
             leading: const Icon(Icons.lock_outline),

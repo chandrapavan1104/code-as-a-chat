@@ -4,6 +4,8 @@
 // chat's dictation mic and the voice sheet must not fight over it.
 
 import 'dart:async';
+import 'package:dio/dio.dart' show CancelToken;
+import 'api.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -13,6 +15,16 @@ import 'storage.dart';
 import 'voice_logic.dart';
 import 'wake_word.dart';
 import 'voice_preferences.dart';
+
+const fixedSpeech = {
+  'Flashlight on.',
+  'Flashlight off.',
+  'Playback is paused.',
+  'Playback is playing.',
+  'The track changed.',
+  'I’m here. I got your message.',
+  'Unna mava! I got your message.',
+};
 
 class Voice {
   Voice._();
@@ -190,26 +202,101 @@ class Voice {
     _finish();
   }
 
-  Future<void> speak(String reply) async {
-    final text = speakable(reply);
-    if (text.isEmpty) return;
-    if (!_ttsReady) {
-      await _tts.awaitSpeakCompletion(true);
-      _ttsReady = true;
-    }
-    if (!await preferences.applySaved()) return;
-    await _tts.stop();
-    // Don't let the wake word hear Gajala saying its own name.
+  int _speechId = 0;
+  CancelToken? _request;
+
+  Future<bool> _play(Uint8List bytes) async =>
+      await EverydayVoice.channel.invokeMethod<bool>('playReply', bytes) ==
+      true;
+
+  Future<void> previewReply(String name) async {
+    if (!Storage.replyVoices.take(3).contains(name)) return;
+    final id = ++_speechId;
+    await _interrupt();
     await WakeWord.hold();
     try {
-      await _tts.speak(text);
+      final data = await rootBundle.load('assets/speech/${name}_preview.mp3');
+      if (id == _speechId && !await _play(Uint8List.sublistView(data))) {
+        throw StateError('Audio unavailable');
+      }
     } finally {
       await WakeWord.release();
     }
   }
 
-  Future<void> stopSpeaking() async {
+  Future<bool> _generated(
+    int id,
+    String text,
+    String? runId,
+    GajalaApi? api,
+  ) async {
+    final name = await Storage.replyVoice();
+    if (name == 'Offline' || id != _speechId) return false;
+    if (name == 'Orus' && text == 'Flashlight on.') {
+      final data = await rootBundle.load('assets/speech/Orus_light_on.wav');
+      return id == _speechId && await _play(Uint8List.sublistView(data));
+    }
+    if (api == null || (runId == null && !fixedSpeech.contains(text)))
+      return false;
+    final token = CancelToken();
+    _request = token;
+    try {
+      final bytes = await api
+          .speech(name, text, runId, token)
+          .timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              token.cancel();
+              return null;
+            },
+          );
+      return bytes != null && id == _speechId && await _play(bytes);
+    } finally {
+      if (identical(_request, token)) _request = null;
+    }
+  }
+
+  Future<void> speak(String reply, {GajalaApi? api, String? runId}) async {
+    final text = speakable(reply);
+    if (text.isEmpty) return;
+    final id = ++_speechId;
+    await _interrupt();
+    await WakeWord.hold();
+    try {
+      if (id != _speechId || !await EverydayVoice.canUseUnlocked()) return;
+      if (reply.trim() == text && id == _speechId) {
+        try {
+          if (await _generated(id, text, runId, api)) return;
+        } on Exception {
+          // Offline TTS is independent of provider, connection and decoder.
+        }
+      }
+      if (id != _speechId) return;
+      if (!_ttsReady) {
+        await _tts.awaitSpeakCompletion(true);
+        _ttsReady = true;
+      }
+      if (!await preferences.applySaved() || id != _speechId) return;
+      if (await EverydayVoice.canUseUnlocked() && id == _speechId)
+        await _tts.speak(text);
+    } finally {
+      await WakeWord.release();
+    }
+  }
+
+  Future<void> _interrupt() async {
+    _request?.cancel();
+    try {
+      await EverydayVoice.channel.invokeMethod<void>('stopReply');
+    } on Exception {
+      // Older clients have only local speech.
+    }
     if (_ttsReady) await _tts.stop();
+  }
+
+  Future<void> stopSpeaking() async {
+    _speechId++;
+    await _interrupt();
   }
 
   Future<bool> speakReplies() => Storage.speakReplies();

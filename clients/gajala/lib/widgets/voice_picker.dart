@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/voice_preferences.dart';
+import '../core/storage.dart';
+import '../core/voice.dart';
 
 class VoicePicker extends StatefulWidget {
   final VoicePreferences preferences;
@@ -109,6 +111,7 @@ class _VoicePickerState extends State<VoicePicker> {
             child: const Text('Install Indian English voices'),
           ),
         DropdownButtonFormField<VoiceOption>(
+          isExpanded: true,
           value: selected,
           decoration: const InputDecoration(
             labelText: 'Offline speaking voice',
@@ -161,4 +164,113 @@ class _VoicePickerState extends State<VoicePicker> {
       ],
     );
   }
+}
+
+class ReplyVoicePicker extends StatefulWidget {
+  const ReplyVoicePicker({super.key});
+  @override
+  State<ReplyVoicePicker> createState() => _ReplyVoicePickerState();
+}
+
+class _ReplyVoicePickerState extends State<ReplyVoicePicker> {
+  String? selected, playing, error;
+  bool saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Storage.replyVoice()
+        .then((value) {
+          if (mounted) setState(() => selected = value);
+        })
+        .catchError((_) {
+          if (mounted)
+            setState(() => error = 'Could not load the saved voice.');
+        });
+  }
+
+  @override
+  void dispose() {
+    if (playing != null) Voice.instance.stopSpeaking();
+    super.dispose();
+  }
+
+  Future<void> select(String name) async {
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await Storage.setReplyVoice(name);
+      if (mounted) setState(() => selected = name);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not save the voice.');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> preview(String name) async {
+    if (playing != null) {
+      await Voice.instance.stopSpeaking();
+      return;
+    }
+    setState(() {
+      playing = name;
+      error = null;
+    });
+    try {
+      await Voice.instance.previewReply(name);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not play the sample.');
+    } finally {
+      if (mounted) setState(() => playing = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 14, 12, 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Reply voice', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 6),
+        Text(
+          'Google reads short public Gemini answers and selected fixed phrases. Private replies, locked sessions and connection or quota failures use your phone’s offline voice.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        for (final name in Storage.replyVoices)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            selected: selected == name,
+            leading: Icon(
+              selected == name
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_off,
+            ),
+            title: Text(name == 'Offline' ? 'Offline only' : name),
+            onTap: saving || selected == null ? null : () => select(name),
+            trailing: name == 'Offline'
+                ? null
+                : IconButton(
+                    tooltip: playing == name ? 'Stop sample' : 'Preview $name',
+                    icon: Icon(
+                      playing == name
+                          ? Icons.stop_circle_outlined
+                          : Icons.play_circle_outline,
+                    ),
+                    onPressed: playing != null && playing != name
+                        ? null
+                        : () => preview(name),
+                  ),
+          ),
+        if (error != null)
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+  );
 }

@@ -31,6 +31,8 @@ from server.work_orders import WorkOrderSpec
 
 router = APIRouter(prefix="/api", tags=["app"])
 router.include_router(phone_inbox.router)
+from server import reply_speech
+router.include_router(reply_speech.router)
 from server import ports_api, reminders_api, library_api, home_api, shell_api, trading_api
 router.include_router(ports_api.router)
 router.include_router(reminders_api.router)

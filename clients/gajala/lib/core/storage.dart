@@ -47,6 +47,21 @@ class Storage {
     }
   }
 
+  static const replyVoices = ['Orus', 'Charon', 'Puck', 'Offline'];
+  static Future<String> replyVoice() async {
+    final saved = await _s.read(key: 'reply_voice');
+    return saved == null
+        ? 'Orus'
+        : replyVoices.contains(saved)
+        ? saved
+        : 'Offline';
+  }
+
+  static Future<void> setReplyVoice(String name) {
+    if (!replyVoices.contains(name)) throw ArgumentError.value(name);
+    return _s.write(key: 'reply_voice', value: name);
+  }
+
   static Future<bool> speakReplies() async =>
       (await _s.read(key: _kSpeak)) != 'false';
   static Future<void> setSpeakReplies(bool on) async =>
