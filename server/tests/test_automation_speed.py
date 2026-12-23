@@ -123,6 +123,14 @@ def test_cached_grammar_has_no_cached_decisions_or_observations():
     assert not fast.choose("start MBR fan", ROWS, reply_context={"message_id": 1})
 
 
+def test_startup_only_warms_local_grammar():
+    fast._compiled.cache_clear()
+    fast.warm_up()
+    assert fast._compiled.cache_info().currsize == 1
+    assert not home_control.request.called and not phone_bridge.request.called
+    assert not skills.registry["mac"].run.called and not shell._haiku.called
+
+
 def test_live_catalog_change_cannot_redirect_a_cached_write():
     cached = fast.choose("start MBR fan", ROWS)
     body = home_control.HomeAction.model_validate_json(cached.args)
@@ -145,7 +153,26 @@ def test_switch_query_is_read_only_and_requires_real_observation(fresh):
     body = home_control.HomeAction(action="switch_state", target="mbr-fan")
     result = asyncio.run(home_control.perform(body, direct_prompt="is MBR fan on?"))
     assert result.ok == fresh and home_control.request.await_count == 2
+    assert "was on" in result.message
+    if not fresh:
+        assert "1 min ago" in result.message and "Current state unverified" in result.message
     assert all(len(c.args) == 1 for c in home_control.request.await_args_list)
+
+
+@pytest.mark.parametrize("bad", [
+    {"state_confirmed": False}, {"reachable": False}, {"on": None},
+    {"observed_at": 0}, {"observed_at": time.time() + 600},
+])
+def test_invalid_or_optimistic_read_cannot_be_reported_as_last_known(bad):
+    row = dict(ROWS[0], on=True, observed_at=time.time() - 90, state_confirmed=True)
+    row.update(bad)
+    home_control.request.side_effect = [
+        {"connected": True, "updated_at": time.time()},
+        {"available": True, "loaded": True, "switches": [row]},
+    ]
+    body = home_control.HomeAction(action="switch_state", target="mbr-fan")
+    result = asyncio.run(home_control.perform(body))
+    assert result.status == "unverified" and "was on" not in result.message
 
 
 @pytest.mark.parametrize("verified", [True, False])
@@ -181,6 +208,7 @@ def test_pending_chat_message_precedes_confirmation_and_retries_never_replay(ver
             frames.append(json.loads(raw))
         assert [e["type"] for e in frames[-4:]] == ["step", "step_result", "completion", "final"]
         assert frames[-3]["ok"] is verified
+        assert frames[-2]["status"] == ("completed" if verified else "unverified")
         assert ("device read confirmed" in frames[-1]["result"]) == verified
         replay = await main.run_stream(body)
         assert [json.loads(raw) async for raw in replay.body_iterator][0]["deduplicated"]

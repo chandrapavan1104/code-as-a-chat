@@ -164,12 +164,16 @@ async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=Non
                     raise HomeError('The selected device does not match the requested '+expected_kind+'; no command was sent')
                 if action == 'switch_state':
                     age = time.time() - (row.get('observed_at') or 0)
-                    if (not observed(row, 0) or not 0 <= age <= 45
+                    if (not observed(row, 0) or not 0 <= age <= 86400
                             or row.get('reachable') is False or not isinstance(row.get('on'), bool)):
                         return SkillResult('unverified', f"No recent confirmed reading for {row['name']}.")
-                    return SkillResult('succeeded',
-                        f"{row['name']} was {'on' if row['on'] else 'off'} at the last device read ({int(age)}s ago).",
-                        data={'device': row})
+                    # Gogon sweeps the full mesh every five minutes. Older
+                    # observations can answer "last seen", never "confirmed now".
+                    elapsed = f"{int(age)}s" if age < 60 else f"{int(age // 60)} min"
+                    text = f"{row['name']} was {'on' if row['on'] else 'off'} at the last device read ({elapsed} ago)."
+                    if age > 45:
+                        return SkillResult('unverified', text + ' Current state unverified.', data={'device': row})
+                    return SkillResult('succeeded', text, data={'device': row})
                 return await set_switch(row,body.state,body.level)
             if action=='room':
                 if expected_kind and body.kind not in ('all',expected_kind):

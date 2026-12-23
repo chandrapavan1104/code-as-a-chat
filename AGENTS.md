@@ -66,7 +66,13 @@ flashlight and Do Not Disturb, plus common timer, media, app, Mac and phone
 phrases. A bounded cache reuses compiled Hassil grammars. Cached home targets
 are resolved again against the live catalog before execution. Unambiguous
 phone requests still require the live app and its permission checks. Switch
-status reports require a recent confirmed device reading.
+status reports show the age of a confirmed device reading and label the
+current state unverified after 45 seconds. Readings over one day old, from
+unreachable devices or without confirmation are withheld. Write success still
+requires a fresh matching observation after that command. Startup preloads
+the local matcher without contacting devices. Release #98 localhost checks
+showed 80 ms to first status progress after restart, then 30 ms and 18 ms
+on later requests. This prompted moving compilation to startup.
 The existing asynchronous stream worker sends a pending label first, then
 the tool trace and one final reply after the executor returns. Acknowledgement
 is never proof of completion. Disconnects preserve the worker and operation
@@ -75,7 +81,7 @@ matching and execution time. The playbook review endpoint aggregates direct,
 contextual and regular automation routes without copying prompts. Review
 fallbacks manually before expanding supported actions. Keep confirmation and
 planning for sensitive, compound or scheduled requests.
-922 server tests passed. Read-only routing against 48 live switches matched
+928 server tests passed. Read-only routing against 48 live switches matched
 288 individual and 108 room commands with zero wrong targets. Median single
 switch match was 0.23 ms with a warm cache. These timings exclude physical
 device operations. Simulations verified progress, uncertainty and deduplication.
@@ -783,6 +789,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Automation startup and status.** Preloaded local rules,
+  separated uncertain outcomes from failures and retained the last confirmed
+  reading with an explicit age when an up-to-date reading is unavailable.
 
 - 2026-12-22 — **Automation latency.** Expanded command grammar, bounded
   timer parsing and compiled grammar caching. Added live target revalidation,

@@ -128,6 +128,14 @@ def _matcher(rows):
                            for r in rows))
 
 
+def warm_up():
+    if os.getenv('FAST_COMMANDS_ENABLED', '1').lower() not in ('1', 'true', 'yes'):
+        return
+    from server.playbook_turn import PlaybookTurn
+    PlaybookTurn.prepare("start bedroom fan", [], None)
+    _matcher(()).classify("start a five minute timer")
+
+
 def progress(candidate):
     """Acknowledge intent without claiming the device has already changed."""
     if candidate.tool == 'home':
