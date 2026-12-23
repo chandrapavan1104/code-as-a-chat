@@ -16,11 +16,11 @@ _QUEUE_WRITES = {
     "tag": r"tag|mark|make|set|change",
     "engine": r"set|change|pin|switch|use",
 }
-_HOME_READS = {"list", "status", "history", "automations"}
+_HOME_READS = {"list", "status", "history", "automations", "switch_state"}
 _HOME_PLAYBOOKS = {"home-switch", "home-schedule", "home-diagnose"}
 _DELEGATES = {"claude", "codex", "antigravity", "fix", "qwen"}
 _HOME_TARGET = r"\b(?:lights?|lamps?|fans?|dimmers?|thermostats?|garage|gogon|bedroom|mbr)\b"
-_HOME_VERBS = r"turn|switch|set|dim|open|close|schedule|reschedule|change|adjust|enable|disable"
+_HOME_VERBS = r"turn|switch|power|start|stop|set|dim|open|close|schedule|reschedule|change|adjust|enable|disable"
 _TIME_UNITS = r"(?:secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?)"
 _TIME_COUNT = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 HOME_TIMING = (
@@ -57,7 +57,7 @@ _COMMAND_PREFIX = (
     r"(?:please\s+)?"
 )
 _NEXT_COMMAND = (
-    r"turn|switch|set|dim|open|close|schedule|reschedule|change|adjust|"
+    r"turn|switch|power|start|stop|set|dim|open|close|schedule|reschedule|change|adjust|"
     r"enable|disable|check|show|tell|give|find|read|add|queue|enqueue|"
     r"create|move|refine|ship|merge|apply|reopen|restore|archive|tag|"
     r"resume|continue|ask|play|pkay|retry|try|notify|send|wake|unlock|"
@@ -129,7 +129,10 @@ def _mentions_home_target(clause: str, action, rows: list[dict] | None, *, share
 
 
 def _matches_home_state(clause: str, state: bool | None) -> bool:
-    power = re.search(r"\b(?:turn|switch|set)\b.*?\b(on|off)\b", clause)
+    verb = re.match(r"(start|stop|enable|disable)\b", clause)
+    if verb and state is not None:
+        return state == (verb[1] in {"start", "enable"})
+    power = re.search(r"\b(?:turn|switch|power|set)\b.*?\b(on|off)\b", clause)
     return power is None or state is None or state == (power.group(1) == "on")
 
 

@@ -14,7 +14,7 @@ from server.skills.base import SkillResult
 
 class HomeAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    action: Literal['status', 'list', 'history', 'automations', 'switch', 'room',
+    action: Literal['status', 'list', 'history', 'automations', 'switch', 'room', 'switch_state',
                     'all_off', 'climate', 'garage', 'schedule', 'automation']
     target: str | None = Field(default=None, min_length=1, max_length=120)
     room: str | None = Field(default=None, min_length=1, max_length=120)
@@ -31,7 +31,7 @@ class HomeAction(BaseModel):
 
     @model_validator(mode='after')
     def required(self):
-        if self.action in ('switch','climate','garage','automation') and not self.target:
+        if self.action in ('switch','switch_state','climate','garage','automation') and not self.target:
             raise ValueError('Select a device/rule before changing it')
         if self.action in ('switch','room','garage','schedule') and self.state is None:
             raise ValueError('Specify the requested on/off or open/close state')
@@ -129,7 +129,7 @@ async def set_switch(row, state, level=None):
     return SkillResult('unverified', f"{row['name']}: {desired} command acknowledged, but the matching device state is not verified", changed=True, data={'device':current})
 
 
-async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=None):
+async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=None, direct_prompt=None):
     try:
         action = body.action
         if action in ('status','list'):
@@ -146,15 +146,30 @@ async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=Non
         if action in ('history','automations'):
             return SkillResult('succeeded',f'Home {action}',data=await request('/api/'+action))
         await require_online()
-        if action in ('switch','room','all_off'):
+        if action in ('switch','room','all_off','switch_state'):
             data = await request('/api/switches')
             if not data.get('available') or not data.get('loaded'):
                 raise HomeError('The home device catalog is still loading; no command was sent')
             rows = data.get('switches',[])
-            if action=='switch':
+            if direct_prompt:
+                # A cached alias is a proposal only. Resolve again before writing.
+                from server.fast_commands import choose
+                fresh = choose(direct_prompt, rows)
+                if (not fresh or fresh.tool != 'home'
+                        or HomeAction.model_validate_json(fresh.args) != body):
+                    return SkillResult('blocked', 'The device list changed. Check the target and ask again. No command was sent.')
+            if action in ('switch','switch_state'):
                 row = resolve(rows,body.target)
                 if expected_kind and (not isinstance(row.get('fan'),bool) or bool(row.get('fan')) != (expected_kind=='fans')):
                     raise HomeError('The selected device does not match the requested '+expected_kind+'; no command was sent')
+                if action == 'switch_state':
+                    age = time.time() - (row.get('observed_at') or 0)
+                    if (not observed(row, 0) or not 0 <= age <= 45
+                            or row.get('reachable') is False or not isinstance(row.get('on'), bool)):
+                        return SkillResult('unverified', f"No recent confirmed reading for {row['name']}.")
+                    return SkillResult('succeeded',
+                        f"{row['name']} was {'on' if row['on'] else 'off'} at the last device read ({int(age)}s ago).",
+                        data={'device': row})
                 return await set_switch(row,body.state,body.level)
             if action=='room':
                 if expected_kind and body.kind not in ('all',expected_kind):
@@ -166,6 +181,8 @@ async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=Non
                 matches = [r for r in rooms if normalized(r)==key] or [r for r in rooms if key in normalized(r)]
                 if len(matches)!=1:
                     raise HomeError('Choose an exact room: '+', '.join(rooms))
+                if body.kind != 'all' and any(r['room'] == matches[0] and not isinstance(r.get('fan'), bool) for r in rows):
+                    raise HomeError('Room contains unknown device types. No command was sent.')
                 rows = [r for r in rows if r['room']==matches[0] and
                         (body.kind=='all' or (bool(r.get('fan')) == (body.kind=='fans')))]
                 state,level = body.state,body.level

@@ -77,6 +77,11 @@ class PhoneSkill(Skill):
                                        f"{answer.get('error') or 'unknown error'}",
                                data={"command": command})
         data = answer.get("data") or {}
+        if kwargs.get("fast_automation") and command == "device.status":
+            percent, charging = data.get("battery_pct"), data.get("charging")
+            if type(percent) is not int or not 0 <= percent <= 100 or type(charging) is not bool:
+                return SkillResult("unverified", "The phone didn't return a valid battery reading.")
+            return SkillResult("succeeded", f"Phone battery {percent}% · {'charging' if charging else 'not charging'}.", data=data)
         text = f"PHONE {name.upper()}:\n{json.dumps(data, ensure_ascii=False, indent=1)}"
         if command == "camera.snap" and data.get("path"):
             text += f"\n[image: {data['path']}]"

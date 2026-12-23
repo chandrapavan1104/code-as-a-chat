@@ -118,6 +118,7 @@ def build_report(limit: int = 200) -> dict:
     playbooks: dict[str, dict[str, _Counts]] = {mode: {} for mode in _MODES}
     previous: dict[str, _Counts] = {}
     runs_scanned = 0
+    automation = {route: Counter() for route in ("direct", "router", "context")}
 
     # Oldest first, so a correction can refer only to an earlier named turn in
     # its own conversation, and is attributed to the earlier turn's mode.
@@ -133,6 +134,13 @@ def build_report(limit: int = 200) -> dict:
         mode = _label(routing.get("mode"), _MODES, None)
         if not row["finished"]:
             continue
+        try:
+            metrics = json.loads(row["context"]).get("routing_timings", {})
+            route, tool = metrics.get("automation_route"), metrics.get("automation_tool")
+            if route in automation and tool in {"home", "mac", "device", "phone"}:
+                automation[route][tool] += 1
+        except (TypeError, ValueError, AttributeError, RecursionError):
+            pass
         if not mode:
             previous.pop(session, None)
             continue
@@ -166,6 +174,7 @@ def build_report(limit: int = 200) -> dict:
     return {
         "limit": limit,
         "runs_scanned": runs_scanned,
+        "automation": {route: dict(counts) for route, counts in automation.items()},
         "modes": {
             mode: dict(totals[mode].summary(), playbooks={
                 name: counts.summary() for name, counts in sorted(playbooks[mode].items())

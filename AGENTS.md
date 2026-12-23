@@ -60,6 +60,28 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Fast device commands (December 22).** General chat now recognizes
+start/stop and enable/disable across named switches, groups, Mac Bluetooth,
+flashlight and Do Not Disturb, plus common timer, media, app, Mac and phone
+phrases. A bounded cache reuses compiled Hassil grammars. Cached home targets
+are resolved again against the live catalog before execution. Unambiguous
+phone requests still require the live app and its permission checks. Switch
+status reports require a recent confirmed device reading.
+The existing asynchronous stream worker sends a pending label first, then
+the tool trace and one final reply after the executor returns. Acknowledgement
+is never proof of completion. Disconnects preserve the worker and operation
+receipts still prevent replay. Run diagnostics distinguish acknowledgement,
+matching and execution time. The playbook review endpoint aggregates direct,
+contextual and regular automation routes without copying prompts. Review
+fallbacks manually before expanding supported actions. Keep confirmation and
+planning for sensitive, compound or scheduled requests.
+922 server tests passed. Read-only routing against 48 live switches matched
+288 individual and 108 room commands with zero wrong targets. Median single
+switch match was 0.23 ms with a warm cache. These timings exclude physical
+device operations. Simulations verified progress, uncertainty and deduplication.
+Physical device and phone display checks remain separate. Disable the direct
+route with FAST_COMMANDS_ENABLED=0 and restart.
+
 **Follow-up latency (December 22).** Release #96's live synthetic chat
 routed two standalone questions to Gemini in 1.9 and 2.1 seconds. The
 intervening follow-up used Codex twice in 15.2 seconds. Questions referring
@@ -761,6 +783,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- 2026-12-22 — **Automation latency.** Expanded command grammar, bounded
+  timer parsing and compiled grammar caching. Added live target revalidation,
+  pending status in chat and aggregate fallback counts. Added 61 regressions.
 
 - 2026-12-22 — **Contextual question latency.** Avoided a discarded Codex
   draft on likely follow-ups. Preserved the ordinary compact route when
