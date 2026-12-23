@@ -153,10 +153,9 @@ async def perform(body: HomeAction, *, garage_confirmed=False, expected_kind=Non
             rows = data.get('switches',[])
             if direct_prompt:
                 # A cached alias is a proposal only. Resolve again before writing.
-                from server.fast_commands import choose
-                fresh = choose(direct_prompt, rows)
-                if (not fresh or fresh.tool != 'home'
-                        or HomeAction.model_validate_json(fresh.args) != body):
+                from server.fast_commands import choose_home
+                fresh = choose_home(direct_prompt, rows)
+                if not fresh or HomeAction.model_validate_json(fresh.args) != body:
                     return SkillResult('blocked', 'The device list changed. Check the target and ask again. No command was sent.')
             if action in ('switch','switch_state'):
                 row = resolve(rows,body.target)

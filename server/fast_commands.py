@@ -3,7 +3,7 @@
 Scores are policy tiers, not calibrated statistical probabilities. Live catalogs,
 permissions, confirmations and operation receipts remain independent gates.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 import asyncio
@@ -14,6 +14,7 @@ import re
 import time
 
 from server.command_grammar import Router, command_text
+from server import local_intents
 
 VERSION = 'hassil-fast-v2'
 _catalog = None
@@ -103,16 +104,17 @@ def setup_for(rows):
     rooms = set()
     for row in rows:
         name = row.get('name', '')
-        aliases = []
-        if name.lower().startswith('mbr '):
-            aliases = [prefix+name[4:] for prefix in ('main bedroom ', 'master bedroom ')]
         setup['entities'].append({'id':row['id'],'kind':'devices','name':name,
-            'aliases':aliases,'dimmable':bool(row.get('dimmable'))})
+            'aliases':_device_aliases(name),'dimmable':bool(row.get('dimmable'))})
         if row.get('room'):rooms.add(row['room'])
     for index,room in enumerate(sorted(rooms)):
         aliases = ['main bedroom','master bedroom'] if room.lower()=='mbr' else []
         setup['entities'].append({'id':room,'name':room,'kind':'rooms','aliases':aliases})
     return setup
+
+
+def _device_aliases(name):
+    return [prefix + name[4:] for prefix in ('main bedroom ', 'master bedroom ')] if name.lower().startswith('mbr ') else []
 
 
 @lru_cache(maxsize=4)
@@ -232,6 +234,47 @@ def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold
     return Candidate(cap,tool,args,score,'unique full-command match; bounded parameters; target and executor validated')
 
 
+def _local_proposal(prompt):
+    if os.getenv('GAJALA_PROGRESSIVE_CONTEXT', '1').lower() in ('1', 'true', 'yes'):
+        return local_intents.propose(prompt)
+    return None
+
+
+def _validate_proposal(proposal, rows=(), *, phone_stream=False, threshold=.8):
+    if proposal.target is not None:
+        # The classifier never resolves targets, and substring matching can
+        # silently promote a room or choose a different device.
+        matches = []
+        for row in rows:
+            name = row.get('name', '')
+            names = (row['id'], name, *_device_aliases(name))
+            if proposal.target in {' '.join(value.lower().split()) for value in names}:
+                matches.append(row)
+        if len(matches) != 1:
+            return None
+
+    candidate = choose(proposal.canonical, rows, phone_stream=phone_stream, threshold=threshold)
+    if not candidate or candidate.capability != proposal.capability:
+        return None
+    if proposal.target is not None and json.loads(candidate.args).get('target') != matches[0]['id']:
+        return None
+    score = min(candidate.score, proposal.score, .95)
+    if score <= threshold:
+        return None
+    return replace(candidate, source='local_intent', score=score,
+                   reason=f'Local example similarity {proposal.score:.2f}, margin {proposal.margin:.2f}; exact command and slots validated')
+
+
+def choose_home(prompt, rows, *, threshold=.8, proposal=None):
+    candidate = choose(prompt, rows, threshold=threshold)
+    if candidate:
+        return candidate if candidate.tool == 'home' else None
+    proposal = proposal or _local_proposal(prompt)
+    if proposal and proposal.capability == 'home.power':
+        return _validate_proposal(proposal, rows, threshold=threshold)
+    return None
+
+
 async def prepare(prompt, *, phone_stream=False, reply_context=None):
     if os.getenv('FAST_COMMANDS_ENABLED','1').lower() not in ('1','true','yes'):return None
     if reply_context or len(prompt)>1000 or '\n' in prompt:return None
@@ -247,8 +290,11 @@ async def prepare(prompt, *, phone_stream=False, reply_context=None):
     if candidate:
         return candidate
     text = command_text(prompt)
-    if not re.match(r'^(?:(?:turn|switch|set|dim|power|start|stop|enable|disable)\b|'
-                    r'is .+ (?:on|off)$|(?:what is )?(?:the )?(?:state|status) of )', text):
+    proposal = _local_proposal(prompt)
+    if proposal and proposal.target is None:
+        return _validate_proposal(proposal, phone_stream=phone_stream, threshold=threshold)
+    if not proposal and not re.match(r'^(?:(?:turn|switch|set|dim|power|start|stop|enable|disable)\b|'
+                                     r'is .+ (?:on|off)$|(?:what is )?(?:the )?(?:state|status) of )', text):
         return None
     from server import home_control
     global _catalog, _catalog_at
@@ -259,7 +305,7 @@ async def prepare(prompt, *, phone_stream=False, reply_context=None):
                 return None
             _catalog = data['switches']
             _catalog_at = time.monotonic()
-        return choose(prompt, _catalog, phone_stream=phone_stream, threshold=threshold)
+        return choose_home(prompt, _catalog, threshold=threshold, proposal=proposal)
     except (TimeoutError, home_control.HomeError, KeyError, TypeError, AttributeError, ValueError):
         # Parsing/catalog failure is safe to fall back: no executor has run yet.
         return None
