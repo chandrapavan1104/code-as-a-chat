@@ -9,6 +9,11 @@ CATEGORIES={'fast_action','fast_read'}
 KINDS={'devices','dimmers','doors','computers','apps','workflows','contacts','folders','rooms'}
 
 
+def command_text(text):
+    normalized = " ".join(text.lower().replace("’", "'").split()).strip(" .!?")
+    return re.sub(r'^(?:(?:hey )?gajala[, ]+)?(?:(?:could|can|would) you )?(?:please[, ]+)?', '', normalized)
+
+
 def validate_setup(setup):
     if not isinstance(setup,dict) or set(setup)-{'name','entities','capabilities','catalog_source'}:
         raise ValueError('Setup accepts only name, entities, capabilities and catalog_source')
@@ -62,19 +67,24 @@ class Router:
                 for phrase in dict.fromkeys([entity['id'],entity['name'],*entity.get('aliases',[])]):
                     lists[kind]['values'].append({'in':phrase.lower(),'out':entity['id']})
         lists.update({'free_text':{'wildcard':True},
+                      # A word trie for 86,400 seconds stalls unrelated timers.
+                      # Keep full digit ranges and a smaller spoken-word range.
+                      'timer_seconds':{'range':{'from':1,'to':86400,'words':False}},
+                      'timer_minutes':{'range':{'from':1,'to':1440,'words':False}},
                       'settings_panel':{'values':[{'in':p,'out':v} for p,v in [('wifi','wifi'),('wi-fi','wifi'),('bluetooth','bluetooth'),('mobile data','internet'),('internet','internet'),('nfc','nfc')]]},
                       'device_kind':{'values':[{'in':'lights','out':'lights'},{'in':'fans','out':'fans'}]},
                       'meridiem':{'values':[{'in':'am','out':'am'},{'in':'pm','out':'pm'}]},
                       'power':{'values':[{'in':'on','out':'on'},{'in':'off','out':'off'}]},
+                      'power_verb':{'values':[{'in':word,'out':state}
+                          for word,state in (('start','on'),('enable','on'),('stop','off'),('disable','off'))]},
                       'door_action':{'values':[{'in':'open','out':'open'},{'in':'close','out':'close'}]}})
         self.intents=Intents.from_dict({'language':'en','lists':lists,'intents':{
             cap['id']:{'data':[{'sentences':cap['sentences']}]} for cap in self.setup['capabilities']}})
 
     def classify(self,text,context=None):
         started=time.perf_counter()
-        normalized=re.sub(r'\s+',' ',text.strip().lower().replace('’',"'")).strip(' .!?')
+        normalized=command_text(text)
         normalized=re.sub(r'(\d{1,2}):(\d{2})',r'\1 colon \2',normalized)
-        normalized=re.sub(r'^(?:could you|can you|please|hey gajala|gajala)[, ]+','',normalized)
         route={'category':'reasoning','capability':None,'parameters':{},
                'reason':'No registered command matched. Full-assistant fallback proposed; no model or tool was called.'}
         if not normalized:
@@ -92,6 +102,8 @@ class Router:
                 params={k:v.value for k,v in match.entities.items()}
                 cap=self.capabilities[match.intent.name]
                 explicit_count=len(params)
+                if cap['id']=='app.open' and normalized in {'start music','start the music'}:
+                    continue  # "music" is also an internal player ID.
                 if cap['id']=='phone.play' and 'target' not in params and not re.search(r'\b(?:songs?|music|playlist|album|tracks?)\b',str(params.get('query',''))):
                     continue
                 params={**cap.get('defaults',{}),**params}

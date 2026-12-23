@@ -127,7 +127,7 @@ class PlaybookTurn:
             if tool == "home":
                 from server.skills.home import parse
                 try:
-                    if parse(step["args"]).action in {"status", "list", "history", "automations"}:
+                    if parse(step["args"]).action in {"status", "list", "history", "automations", "switch_state"}:
                         continue
                 except ValueError:
                     continue

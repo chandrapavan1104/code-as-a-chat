@@ -65,7 +65,7 @@ therefore connected/Ready does not mean the house is protected.'''
         except (ValueError,ValidationError) as exc:
             return SkillResult('blocked',str(exc))
         source=kwargs.get('source_prompt') or ''
-        if body.action not in ('status','list','history','automations') and re.search(
+        if body.action not in ('status','list','history','automations','switch_state') and re.search(
                 r'\bread[- ]only\b|\b(?:do not|don\'t|without)\b.{0,100}\b(?:change|operate|control|move)\b',source,re.I):
             return SkillResult('blocked','The owner requested read-only home access; no command was sent')
         if body.action=='garage':
@@ -84,7 +84,8 @@ therefore connected/Ready does not mean the house is protected.'''
         expected_kind=requested_kind(source)
         if body.action=='all_off' and expected_kind:
             return SkillResult('blocked','All-off includes both lights and fans; use the requested category without expanding it. No command was sent.')
-        result=await home_control.perform(body,expected_kind=expected_kind)
+        options = {'direct_prompt': source} if kwargs.get('fast_automation') else {}
+        result=await home_control.perform(body,expected_kind=expected_kind,**options)
         # Tool observations must carry the catalog for routing, not just a count.
         if body.action in ('status','list','history','automations'):
             return SkillResult(result.status,result.message+'\n'+json.dumps(result.data,ensure_ascii=False),data=result.data)

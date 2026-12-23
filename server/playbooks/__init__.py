@@ -31,7 +31,7 @@ _PRIVATE = re.compile(
 _NEGATED_ACTION = re.compile(
     r"\b(?:don't|do not|never|no need to|without)\s+(?:(?:actually|ever|just)\s+)?"
     r"(?:turn|switch|call|dial|play|open|close|lock|unlock|wake|sleep|add|create|"
-    r"set|delete|remove|cancel|resume|continue|queue|apply|deploy|clone|send|"
+    r"set|start|stop|enable|disable|power|delete|remove|cancel|resume|continue|queue|apply|deploy|clone|send|"
     r"research|rewrite|log in|sign in|restart|run|touch|operate|control|change|do)\b"
 )
 _OUTSIDE_SCOPE = re.compile(
@@ -129,7 +129,7 @@ _RULES = tuple(
         ),
         (
             "home-switch",
-            rf"\b(?:turn (?:on|off|up|down)|switch (?:on|off)|set|dim|brighten|open|close)"
+            rf"\b(?:turn (?:on|off|up|down)|switch (?:on|off)|power (?:on|off)|start|stop|enable|disable|set|dim|brighten|open|close)"
             rf"\b.{{0,75}}{_HOME}|^/?home (?:switch|room|all-off|garage)\b|"
             rf"\b(?:turn|switch)\b.{{0,45}}{_HOME}.{{0,15}}\b(?:on|off)\b",
         ),
@@ -224,7 +224,7 @@ def allows_selection(prompt: str) -> bool:
 
 
 def _home_action(text: str) -> bool:
-    return bool(re.search(r"\b(?:turn|switch|set|dim|schedule|run|open|close)\b|^not now\b", text))
+    return bool(re.search(r"\b(?:turn|switch|power|start|stop|enable|disable|set|dim|schedule|run|open|close)\b|^not now\b", text))
 
 
 def select(prompt: str, previous: str = "") -> str | None:

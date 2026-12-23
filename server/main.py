@@ -415,9 +415,10 @@ async def run_stream(body: RunRequest):
     observed_statuses: list[str] = []
     completion = {}
     run_id: str | None = None
+    pending_step = None
 
     async def on_event(ev: dict) -> None:
-        nonlocal run_id
+        nonlocal run_id, pending_step
         if ev.get('type') == 'completion':
             completion.update(ev)
         if ev.get("type") == "run":
@@ -440,6 +441,16 @@ async def run_stream(body: RunRequest):
                     work["id"], event="action_observed",
                     payload={"tool": ev.get("tool"), "status": observed_statuses[-1],
                              "summary": ev.get("summary"), "outcome": ev.get("outcome")})
+        # The installed app displays unnumbered progress in its pending message.
+        # Keep that label visible while the worker awaits the operation receipt.
+        # Deliver the ordinary numbered trace once the result is available.
+        if ev.get("type") == "step" and ev.get("automation"):
+            pending_step = ev
+            await queue.put({"type": "step", "label": ev["label"], "automation": True})
+            return
+        if pending_step and ev.get("type") == "step_result" and ev.get("n") == pending_step["n"]:
+            await queue.put(pending_step)
+            pending_step = None
         await queue.put(ev)
 
     async def worker() -> None:

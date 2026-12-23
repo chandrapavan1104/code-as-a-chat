@@ -13,9 +13,9 @@ import os
 import re
 import time
 
-from server.command_grammar import Router
+from server.command_grammar import Router, command_text
 
-VERSION = 'hassil-fast-v1'
+VERSION = 'hassil-fast-v2'
 _catalog = None
 _catalog_at = 0.0
 
@@ -115,6 +115,40 @@ def setup_for(rows):
     return setup
 
 
+@lru_cache(maxsize=4)
+def _compiled(catalog):
+    """Only cache grammar inputs. Never cache decisions, permissions or readings."""
+    rows = [dict(id=key, name=name, room=room, dimmable=dimmable)
+            for key, name, room, dimmable in catalog]
+    return Router(setup_for(rows))
+
+
+def _matcher(rows):
+    return _compiled(tuple((r['id'], r.get('name', ''), r.get('room'), bool(r.get('dimmable')))
+                           for r in rows))
+
+
+def progress(candidate):
+    """Acknowledge intent without claiming the device has already changed."""
+    if candidate.tool == 'home':
+        action = json.loads(candidate.args)
+        target = action.get('target') or f"{action['room']} {action['kind']}"
+        name = ' '.join(target.replace('-', ' ').split())[:70]
+        if action['action'] == 'switch_state':
+            return f"Checking {name}…"
+        if 'level' in action:
+            return f"Setting {name} to {action['level']}% and checking the result…"
+        return f"Turning {name} {'on' if action['state'] else 'off'} and checking the result…"
+    if candidate.capability == 'phone.settings':
+        return "Opening phone settings…"
+    if candidate.tool in {'mac', 'device', 'phone'}:
+        # Descriptions are bundled constants. Never echo private slot values.
+        title = next((c['name'] for c in patterns()['capabilities']
+                      if c['id'] == candidate.capability), 'Device request')
+        return f"{title.split(';')[0]} · working…"
+    return None
+
+
 def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold=.8):
     if reply_context or len(prompt)>1000 or '\n' in prompt:
         return None
@@ -125,14 +159,14 @@ def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold
     if re.search(r'[;"`]|\b(?:and|then|when|unless|tomorrow|later|instead|except|without)\b',prompt,re.I):
         return None
     try:
-        route=Router(setup_for(rows)).classify(prompt)['route']
+        route=_matcher(rows).classify(prompt)['route']
     except (ValueError,KeyError,TypeError):
         return None
     cap=route.get('capability');p={k:(int(v) if isinstance(v,float) and v.is_integer() else v) for k,v in route.get('parameters',{}).items()}
     if route['category'] not in ('fast_action','fast_read'):
         return None
     tool=None;args=None;score=.97
-    if cap in ('home.power','home.brightness','home.room_power'):
+    if cap in ('home.power','home.brightness','home.room_power','home.state'):
         state=p.get('power')=='on' if cap!='home.brightness' else True
         if cap=='home.room_power':
             body={'action':'room','room':p['room'],'kind':p['kind'],'state':state}
@@ -142,7 +176,9 @@ def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold
             row=matches[0];kind=requested_kind(prompt)
             if kind and (not isinstance(row.get('fan'),bool) or bool(row.get('fan')) != (kind=='fans')):return None
             body={'action':'switch','target':p['target'],'state':state}
-            if cap=='home.brightness':
+            if cap=='home.state':
+                body={'action':'switch_state','target':p['target']}
+            elif cap=='home.brightness':
                 if not row.get('dimmable') or not 1<=p['level']<=99:return None
                 body['level']=p['level']
         tool='home';args=json.dumps(body)
@@ -155,6 +191,8 @@ def choose(prompt, rows=(), *, phone_stream=False, reply_context=None, threshold
         tool='mac';args='bluetooth '+(p['power'] if cap=='computer.bluetooth' else 'list')
     elif cap=='computer.volume':
         tool='mac';args='volume '+str(p['level'])
+    elif phone_stream and cap=='phone.battery':
+        tool='phone';args='status'
     elif phone_stream:
         tool='device'
         simple={'phone.volume':'volume up','phone.volume_down':'volume down',
@@ -192,18 +230,28 @@ async def prepare(prompt, *, phone_stream=False, reply_context=None):
     try:threshold=float(os.getenv('FAST_COMMAND_CONFIDENCE','0.80'))
     except ValueError:return None
     if not .8<=threshold<=1:return None
-    rows=[]
-    if re.search(r'\b(?:lights?|fans?|dim|brightness)\b',prompt,re.I) and re.match(r'^(?:please |gajala[, ]+)?(?:turn|switch|set|dim)\b',prompt,re.I):
-        from server import home_control
-        global _catalog,_catalog_at
-        try:
-            if _catalog is None or time.monotonic()-_catalog_at>15:
-                data=await asyncio.wait_for(home_control.request('/api/switches'),timeout=.75)
-                if not data.get('available') or not data.get('loaded'):return None
-                _catalog=data['switches'];_catalog_at=time.monotonic()
-            rows=_catalog
-        except (asyncio.TimeoutError,home_control.HomeError,KeyError):return None
-    try:return choose(prompt,rows,phone_stream=phone_stream,reply_context=reply_context,threshold=threshold)
+    # Mac and phone commands must not wait for the home service. Catalog
+    # entries may have names without "fan" or "light".
+    try:
+        candidate = choose(prompt,phone_stream=phone_stream,threshold=threshold)
     except Exception:
+        return None
+    if candidate:
+        return candidate
+    text = command_text(prompt)
+    if not re.match(r'^(?:(?:turn|switch|set|dim|power|start|stop|enable|disable)\b|'
+                    r'is .+ (?:on|off)$|(?:what is )?(?:the )?(?:state|status) of )', text):
+        return None
+    from server import home_control
+    global _catalog, _catalog_at
+    try:
+        if _catalog is None or time.monotonic() - _catalog_at > 15:
+            data = await asyncio.wait_for(home_control.request('/api/switches'), timeout=.75)
+            if not data.get('available') or not data.get('loaded'):
+                return None
+            _catalog = data['switches']
+            _catalog_at = time.monotonic()
+        return choose(prompt, _catalog, phone_stream=phone_stream, threshold=threshold)
+    except (TimeoutError, home_control.HomeError, KeyError, TypeError, AttributeError, ValueError):
         # Parsing/catalog failure is safe to fall back: no executor has run yet.
         return None

@@ -921,6 +921,7 @@ class ShellSkill(Skill):
         }
 
     async def run(self, prompt: str = "", session_id: str | None = None, **kwargs) -> str:
+        turn_started = time.monotonic()
         # Streaming clients pass on_event to receive live progress; None = the
         # classic single-response path (Telegram bot, plain /run).
         on_event = kwargs.get("on_event")
@@ -1045,9 +1046,14 @@ class ShellSkill(Skill):
                 _brains.append(f"{candidate.source}:{candidate.capability}:{candidate.score:.2f}")
                 await _emit(on_event, {"type":"routing", "path":"fast", "confidence":candidate.score,
                     "capability":candidate.capability, "reason":candidate.reason})
+                progress = fast_commands.progress(candidate)
+                if progress:
+                    timings["automation_route"] = "direct"
+                    timings["automation_tool"] = candidate.tool
+                    timings["automation_ack_ms"] = round((time.monotonic()-turn_started)*1000)
                 await _emit(on_event, {"type":"step", "n":1, "tool":candidate.tool,
                     "args":args[:200], "project":workspace.name(),
-                    "label":_step_label(candidate.tool,args)})
+                    "automation":bool(progress), "label":progress or _step_label(candidate.tool,args)})
                 started = time.monotonic()
                 try:
                     raw_result = await tool_runtime.execute(
@@ -1056,6 +1062,7 @@ class ShellSkill(Skill):
                         work_context=kwargs.get("work_context") or "",project=kwargs.get("project"),
                         on_event=on_event if kwargs.get("phone_stream") else None,
                         phone_stream=bool(kwargs.get("phone_stream")),
+                        fast_automation=bool(progress),
                         direct_lookup=candidate.source == "lookup")
                 except Exception as exc:
                     # Execution may have happened. Never fall through and repeat it.
@@ -1068,6 +1075,8 @@ class ShellSkill(Skill):
                 status = raw_result.status if isinstance(raw_result,SkillResult) else _result_status(result)
                 structured = raw_result.as_dict() if isinstance(raw_result,SkillResult) else None
                 elapsed_ms = int((time.monotonic()-started)*1000)
+                if progress:
+                    timings["automation_execution_ms"] = elapsed_ms
                 scratchpad.append({"tool":candidate.tool,"args":args,"result":result,
                     "status":status,"structured":structured,"charged":True})
                 images.extend(_IMAGE_MARKER_RE.findall(result))
@@ -1370,6 +1379,10 @@ class ShellSkill(Skill):
                     continue
 
                 step_no = len(scratchpad) + 1
+                if tool_name in {"home", "device", "phone", "mac"} and "automation_route" not in timings:
+                    # Count fallbacks for review. Never learn side effects from model output.
+                    timings["automation_route"] = "context" if kwargs.get("reply_context") else "router"
+                    timings["automation_tool"] = tool_name
                 await _emit(on_event, {
                     "type": "step", "n": step_no, "tool": tool_name,
                     "args": tool_args[:200], "project": workspace.name(),
