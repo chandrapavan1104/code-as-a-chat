@@ -4,111 +4,118 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
+import '../widgets/screen_parts.dart';
 
-String _humanTokens(dynamic n) {
-  if (n == null) return '—';
-  final v = (n as num).toDouble();
-  if (v >= 1e9) return '${(v / 1e9).toStringAsFixed(1)}B';
-  if (v >= 1e6) return '${(v / 1e6).toStringAsFixed(1)}M';
-  if (v >= 1e3) return '${(v / 1e3).toStringAsFixed(1)}K';
-  return v.toStringAsFixed(0);
+String _tokens(dynamic value) {
+  if (value is! num) return '—';
+  for (final (scale, unit) in [(1e9, 'B'), (1e6, 'M'), (1e3, 'K')]) {
+    if (value >= scale) return '${(value / scale).toStringAsFixed(1)}$unit';
+  }
+  return value.toStringAsFixed(0);
 }
 
 class UsageScreen extends ConsumerStatefulWidget {
   const UsageScreen({super.key});
-
   @override
   ConsumerState<UsageScreen> createState() => _UsageScreenState();
 }
 
 class _UsageScreenState extends ConsumerState<UsageScreen>
     with WidgetsBindingObserver {
-  static const _refreshInterval = Duration(seconds: 30);
-
-  DateTime? _fetchedAt; // when the currently-shown data landed
-  Timer? _refreshTimer;
-  bool _refreshing = false;
-  bool _foreground = true;
-
+  Timer? _timer, _pending;
+  bool active = true;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refreshTimer = Timer.periodic(_refreshInterval, (_) {
-      if (_foreground && mounted) _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (active && mounted && ModalRoute.of(context)?.isCurrent == true)
+        _refresh();
     });
   }
 
   @override
   void dispose() {
-    _refreshTimer?.cancel();
+    _timer?.cancel();
+    _pending?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    // Coming back from background with this screen up → refetch so usage is live.
-    if (_foreground && mounted) _refresh();
+    active = state == AppLifecycleState.resumed;
+    if (active && mounted) _refresh();
   }
 
   Future<void> _refresh() async {
-    if (_refreshing) return;
-    _refreshing = true;
+    if (ref.read(usageProvider).isLoading) return;
     try {
       ref.invalidate(usageProvider);
       await ref.read(usageProvider.future);
-      if (mounted) setState(() => _fetchedAt = DateTime.now());
-    } finally {
-      _refreshing = false;
+    } catch (_) {
+      // The AsyncValue renders failures, including unsuccessful automatic polls.
     }
-  }
-
-  String _stamp(DateTime t) {
-    final d = DateTime.now().difference(t);
-    if (d.inSeconds < 5) return 'updated just now';
-    if (d.inSeconds < 60) return 'updated ${d.inSeconds}s ago';
-    if (d.inMinutes < 60) return 'updated ${d.inMinutes}m ago';
-    final h = t.hour.toString().padLeft(2, '0');
-    final m = t.minute.toString().padLeft(2, '0');
-    return 'updated $h:$m';
   }
 
   @override
   Widget build(BuildContext context) {
-    final usage = ref.watch(usageProvider);
+    ref.listen(usageProvider, (_, result) {
+      if (result.isLoading) return;
+      _pending?.cancel();
+      if (result.valueOrNull?.any((p) => p['quota_refreshing'] == true) ==
+          true) {
+        _pending = Timer(const Duration(seconds: 5), () {
+          if (mounted && active && ModalRoute.of(context)?.isCurrent == true)
+            _refresh();
+        });
+      }
+    });
+    final result = ref.watch(usageProvider);
+    final data = result.valueOrNull ?? const <Map<String, dynamic>>[];
+    final pending = data.any((p) => p['quota_refreshing'] == true);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Codaur'),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
+          IconButton(
+            tooltip: 'Refresh usage',
+            onPressed: result.isLoading ? null : _refresh,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
         ],
       ),
-      body: usage.when(
-        data: (providers) => RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            padding: const EdgeInsets.all(12),
-            children: [
-              if (_fetchedAt != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8, left: 4),
-                  child: Text(
-                    _stamp(_fetchedAt!),
-                    style: TextStyle(color: context.pal.textDim, fontSize: 11),
-                  ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            if (result.isLoading) const LinearProgressIndicator(),
+            if (result.hasError)
+              EmptyPanel(
+                Icons.cloud_off_outlined,
+                'Couldn’t refresh usage',
+                friendlyError(result.error!),
+                retry: _refresh,
+              )
+            else if (data.isEmpty && !result.isLoading)
+              EmptyPanel(
+                Icons.bar_chart_rounded,
+                'No usage data',
+                'Check your Mac connection and try again.',
+                retry: _refresh,
+              )
+            else ...[
+              const SectionLabel('Usage by provider'),
+              if (pending)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text('Checking Claude limits…'),
                 ),
-              for (final p in providers) _ProviderCard(p),
+              for (final p in data) _ProviderCard(p),
             ],
-          ),
-        ),
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Text(
-            friendlyError(e),
-            style: const TextStyle(color: GajalaColors.danger),
-          ),
+          ],
         ),
       ),
     );
@@ -120,159 +127,155 @@ class _ProviderCard extends StatelessWidget {
   const _ProviderCard(this.p);
   @override
   Widget build(BuildContext context) {
-    final limits = (p['limits'] as List?) ?? const [];
-    final isLocal = p['provider'] == 'qwen';
-    // Some engines (Antigravity) don't expose tokens — show activity instead.
-    final hasTokens = p['today_tokens'] != null || p['total_tokens'] != null;
+    final type = Theme.of(context).textTheme;
+    final name = p['provider']?.toString() ?? '';
+    final stale = p['quota_stale'] == true;
+    final limits = stale
+        ? <Map>[]
+        : (p['limits'] is List
+              ? (p['limits'] as List)
+                    .whereType<Map>()
+                    .where((l) => l['pct'] is num && (l['pct'] as num).isFinite)
+                    .toList()
+              : <Map>[]);
+    if (!stale && limits.isEmpty) {
+      for (final (key, label) in [
+        ('primary_pct', '5-hour'),
+        ('secondary_pct', 'weekly'),
+      ]) {
+        if (p[key] is num) limits.add({'label': label, 'pct': p[key]});
+      }
+    }
+    final tokens = p['today_tokens'] is num || p['total_tokens'] is num;
+    final updated = p['quota_updated_at'];
+    final captured = updated is num
+        ? DateTime.fromMillisecondsSinceEpoch((updated * 1000).round())
+        : null;
+    final stats = tokens
+        ? {
+            'Today': _tokens(p['today_tokens']),
+            'Total tokens': _tokens(p['total_tokens']),
+            'Threads': p['threads'] ?? '—',
+          }
+        : {'Threads': p['threads'] ?? '—', 'Events': p['events'] ?? '—'};
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  (p['provider'] ?? '?').toString().toUpperCase(),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
+                  name.isEmpty
+                      ? 'Provider'
+                      : name[0].toUpperCase() + name.substring(1),
+                  style: type.titleMedium,
                 ),
-                if (p['plan'] != null) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: GajalaColors.accentDim.withValues(alpha: .3),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      p['plan'].toString(),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: GajalaColors.accent,
-                      ),
-                    ),
-                  ),
-                ],
+                if (p['plan'] != null)
+                  StatusTag(p['plan'].toString(), GajalaColors.accent),
               ],
             ),
-            if (p['quota_error'] != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  p['quota_error'].toString(),
-                  style: TextStyle(color: context.pal.textDim, fontSize: 12),
-                ),
-              ),
-            if (p['quota_updated_at'] is num)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Quota checked ${DateTime.fromMillisecondsSinceEpoch(((p['quota_updated_at'] as num) * 1000).round()).toLocal().toString().substring(0, 16)}',
-                  style: TextStyle(color: context.pal.textDim, fontSize: 11),
-                ),
-              ),
-            const SizedBox(height: 10),
-            for (int i = 0; i < limits.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              _limitBar(
-                (limits[i]['label'] ?? 'usage').toString(),
-                (limits[i]['pct'] as num).toDouble(),
-                detail: limits[i]['detail']?.toString(),
-              ),
-            ],
+            const SizedBox(height: 12),
             if (limits.isEmpty)
               Text(
-                isLocal
-                    ? 'Runs on your Mac · exact local tokens · no quota'
-                    : hasTokens
-                    ? 'No live rate-limit data'
-                    : 'Activity only — token usage not exposed by this tool',
-                style: TextStyle(color: context.pal.textDim, fontSize: 12),
+                p['quota_refreshing'] == true
+                    ? 'Waiting for a fresh reading'
+                    : p['quota_error']?.toString() ??
+                          (name == 'qwen'
+                              ? 'Runs locally without a quota'
+                              : 'Live limits unavailable'),
+                style: type.bodySmall?.copyWith(
+                  color: stale
+                      ? context.tone(GajalaColors.amber)
+                      : context.pal.textDim,
+                ),
               ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: hasTokens
-                  ? [
-                      _stat(context, 'today', _humanTokens(p['today_tokens'])),
-                      _stat(
-                        context,
-                        'all-time',
-                        _humanTokens(p['total_tokens']),
-                      ),
-                      _stat(context, 'threads', (p['threads'] ?? 0).toString()),
-                    ]
-                  : [
-                      _stat(
-                        context,
-                        'conversations',
-                        (p['threads'] ?? 0).toString(),
-                      ),
-                      _stat(context, 'steps', (p['events'] ?? 0).toString()),
+            for (final limit in limits) _Limit(limit),
+            if (captured != null)
+              Text(
+                '${stale ? "Last reading" : "Checked"} · ${MaterialLocalizations.of(context).formatShortMonthDay(captured)}, ${TimeOfDay.fromDateTime(captured).format(context)}',
+                style: type.bodySmall,
+              ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Divider(),
+            ),
+            Wrap(
+              spacing: 20,
+              runSpacing: 10,
+              children: [
+                for (final stat in stats.entries)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(stat.value.toString(), style: type.titleMedium),
+                      Text(stat.key, style: type.bodySmall),
                     ],
+                  ),
+              ],
             ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _limitBar(String label, double pct, {String? detail}) => Builder(
-    builder: (context) {
-      final frac = (pct / 100).clamp(0.0, 1.0);
-      final color = frac > .85
-          ? GajalaColors.danger
-          : frac > .6
-          ? GajalaColors.warn
-          : GajalaColors.ok;
-      final pctStr = pct >= 10
-          ? pct.toStringAsFixed(0)
-          : pct.toStringAsFixed(1);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+class _Limit extends StatelessWidget {
+  final Map limit;
+  const _Limit(this.limit);
+  @override
+  Widget build(BuildContext context) {
+    final pct = limit['pct'] as num;
+    final value = (pct / 100).clamp(0.0, 1.0);
+    final color = value >= .85
+        ? context.tone(GajalaColors.danger)
+        : value >= .6
+        ? context.tone(GajalaColors.amber)
+        : context.ink;
+    final label = switch (limit['label']) {
+      '5-hour' => '5 hours',
+      'weekly' => 'Weekly',
+      'daily requests' => 'Daily requests',
+      _ => limit['label']?.toString() ?? 'Usage',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
             children: [
+              Text(label, style: Theme.of(context).textTheme.bodyMedium),
               Text(
-                label,
-                style: TextStyle(color: context.pal.textDim, fontSize: 12),
-              ),
-              Text(
-                detail != null ? '$detail · $pctStr%' : '$pctStr% used',
-                style: TextStyle(color: color, fontSize: 12),
+                '${pct.toStringAsFixed(pct % 1 == 0 ? 0 : 1)}% used',
+                style: TextStyle(color: color, fontWeight: FontWeight.w700),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: frac,
-              minHeight: 7,
-              backgroundColor: context.pal.surfaceAlt,
-              color: color,
-            ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: value,
+            borderRadius: BorderRadius.circular(6),
+            minHeight: 7,
+            color: color,
+            backgroundColor: context.pal.surfaceAlt,
           ),
+          if (limit['detail'] != null)
+            Text(
+              limit['detail'].toString(),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
         ],
-      );
-    },
-  );
-
-  Widget _stat(BuildContext context, String label, String value) => Column(
-    children: [
-      Text(
-        value,
-        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
       ),
-      Text(label, style: TextStyle(color: context.pal.textDim, fontSize: 11)),
-    ],
-  );
+    );
+  }
 }

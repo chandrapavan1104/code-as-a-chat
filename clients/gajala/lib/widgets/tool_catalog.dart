@@ -163,9 +163,9 @@ const _labels = {
   'queue': ('Work', Icons.checklist_rounded, 'tasks night shift jobs results'),
   'mac': ('Mac', Icons.desktop_mac_rounded, 'lock wake bluetooth controls'),
   'usage': (
-    'Usage',
+    'Codaur',
     Icons.bar_chart_rounded,
-    'codaur tokens quota cost limits',
+    'usage codeaur tokens quota cost limits',
   ),
   'ports': ('Ports', Icons.lan_outlined, 'listeners processes'),
   'sysmon': ('System', Icons.memory_rounded, 'monitor cpu ram disk battery'),

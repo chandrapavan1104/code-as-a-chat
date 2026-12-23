@@ -764,7 +764,7 @@ class GajalaApi {
     final r = await _dio.get(
       '/api/usage',
       options: Options(headers: {'Cache-Control': 'no-cache'}),
-      queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
+      queryParameters: {'background_quota':true,'_': DateTime.now().millisecondsSinceEpoch},
     );
     return List<Map<String, dynamic>>.from(r.data['providers']);
   }

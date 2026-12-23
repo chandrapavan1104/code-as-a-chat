@@ -1,3 +1,4 @@
+import '../widgets/screen_parts.dart';
 import '../widgets/quick_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,7 +33,7 @@ class TasksScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('Work'),
           actions: [
-          const QuickAccessButton(),
+            const QuickAccessButton(),
             IconButton(
               tooltip: 'Work settings',
               icon: const Icon(Icons.tune),
@@ -46,8 +47,11 @@ class TasksScreen extends ConsumerWidget {
                   : null,
             ),
           ],
-          bottom: const TabBar(
-            tabs: [
+          bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+            tabs: const [
               Tab(text: 'Running'),
               Tab(text: 'Needs you'),
               Tab(text: 'Results'),
@@ -58,10 +62,7 @@ class TasksScreen extends ConsumerWidget {
         floatingActionButton: FloatingActionButton.extended(
           backgroundColor: GajalaColors.accent,
           icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text(
-            'New work order',
-            style: TextStyle(color: Colors.white),
-          ),
+          label: const Text('New task', style: TextStyle(color: Colors.white)),
           onPressed: () => _addSheet(context, ref),
         ),
         body: data.when(
@@ -113,18 +114,13 @@ class _JobList extends ConsumerWidget {
     onRefresh: () async => ref.invalidate(queueProvider),
     child: ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       children: [
         if (jobs.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 60),
-            child: Center(
-              child: Text(
-                empty,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: context.pal.textDim),
-              ),
-            ),
+          EmptyPanel(
+            Icons.checklist_rounded,
+            empty,
+            'Tap New task to add work or pull down to refresh.',
           )
         else
           for (final j in jobs) _JobCard(j),
@@ -141,13 +137,13 @@ class _JobList extends ConsumerWidget {
       return (
         color: GajalaColors.blue,
         icon: Icons.rocket_launch_outlined,
-        label: 'deploying safely',
+        label: 'deploying',
       );
     case 'running':
       return (
         color: GajalaColors.blue,
         icon: Icons.autorenew,
-        label: 'building',
+        label: 'running',
       );
     case 'awaiting_input':
       return (
@@ -209,7 +205,7 @@ class _JobList extends ConsumerWidget {
       return (
         color: GajalaColors.pink,
         icon: Icons.push_pin_outlined,
-        label: 'held (mine)',
+        label: 'on hold',
       );
     case 'shipped':
       return (
@@ -224,7 +220,11 @@ class _JobList extends ConsumerWidget {
         label: 'closed',
       );
     default:
-      return (color: GajalaColors.teal, icon: Icons.circle, label: s);
+      return (
+        color: GajalaColors.teal,
+        icon: Icons.circle,
+        label: s.isEmpty ? 'unknown' : s,
+      );
   }
 }
 
@@ -277,215 +277,125 @@ class _JobCard extends ConsumerWidget {
     final awareness = _awarenessStyle(
       j.awareness['classification']?.toString() ?? '',
     );
-    final pal = context.pal;
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => _jobDetailSheet(context, ref, j),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(
-          color: pal.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: pal.border),
-        ),
+    final theme = Theme.of(context).textTheme;
+    final blocker = j.supervision['blocker']?.toString().trim() ?? '';
+    final next = j.supervision['next_action']?.toString().trim() ?? '';
+    final outcome = j.spec['outcome']?.toString().trim() ?? '';
+    final summary = j.summary?.trim() ?? '';
+    final description = summary.isNotEmpty ? summary : outcome;
+    final notice = j.status == 'awaiting_input'
+        ? 'Reply in Alerts to continue.'
+        : j.blockedBy.isNotEmpty
+        ? 'Waiting for #${j.blockedBy.join(', #')}'
+        : blocker.isNotEmpty
+        ? blocker
+        : j.isDraft
+        ? 'Refine this draft before running it.'
+        : '';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _jobDetailSheet(context, ref, j),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 5,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        StatusTag(
+                          st.label[0].toUpperCase() + st.label.substring(1),
+                          st.color,
+                          icon: st.icon,
+                        ),
+                        Text(
+                          '#${j.id}${j.isDraft ? " · Draft" : ""}',
+                          style: theme.bodySmall,
+                        ),
+                      ],
                     ),
-                    decoration: BoxDecoration(
-                      color: GajalaColors.accent.withValues(alpha: .12),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '#${j.id}',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: GajalaColors.accent,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Icon(st.icon, size: 16, color: st.color),
-                  const SizedBox(width: 6),
-                  Text(
-                    st.label.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      letterSpacing: .6,
-                      fontWeight: FontWeight.w700,
-                      color: st.color,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          (j.isDraft ? GajalaColors.amber : GajalaColors.violet)
-                              .withValues(alpha: .12),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      j.isDraft ? 'DRAFT' : 'REFINED',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                        color: j.isDraft
-                            ? GajalaColors.amber
-                            : GajalaColors.violet,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '${j.projectName} · ${j.engine}',
-                    style: TextStyle(fontSize: 11, color: pal.textDim),
                   ),
                   _JobMenu(j),
                 ],
               ),
-              const SizedBox(height: 2),
               Text(
                 j.title,
-                maxLines: 2,
+                style: theme.titleMedium,
+                maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: pal.text,
-                  height: 1.3,
-                ),
               ),
-              if (_hasResult(j))
+              const SizedBox(height: 5),
+              Text(
+                [
+                  j.projectName,
+                  j.engine == 'auto' ? 'Auto' : j.engine,
+                ].where((v) => v.isNotEmpty).join(' · '),
+                style: theme.bodySmall,
+              ),
+              if (description.isNotEmpty &&
+                  description != j.title &&
+                  description != notice)
                 Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: WorkResultButton(
-                    result: j.result,
-                    onPressed: () =>
-                        showWorkResult(context, j.id, title: j.title),
-                  ),
-                ),
-              if ((j.spec['outcome']?.toString() ?? '').isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.only(top: 9),
                   child: Text(
-                    j.spec['outcome'].toString(),
-                    maxLines: 2,
+                    description,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: pal.textDim),
+                    style: theme.bodyMedium,
                   ),
                 ),
               if (awareness != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Row(
+                  padding: const EdgeInsets.only(top: 9),
+                  child: StatusTag(
+                    awareness.label,
+                    awareness.color,
+                    icon: awareness.icon,
+                  ),
+                ),
+              if (notice.isNotEmpty || next.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: context.pal.surfaceAlt,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(awareness.icon, size: 14, color: awareness.color),
-                      const SizedBox(width: 4),
-                      Text(
-                        awareness.label.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: awareness.color,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          j.awareness['action']?.toString() ?? '',
-                          maxLines: 1,
+                      if (notice.isNotEmpty)
+                        Text(
+                          notice,
+                          style: theme.bodyMedium,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: pal.textDim),
                         ),
-                      ),
+                      if (next.isNotEmpty && next != notice)
+                        Text(
+                          'Next step · $next',
+                          style: theme.bodySmall,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                     ],
                   ),
                 ),
-              if (j.isDraft)
-                const Padding(
-                  padding: EdgeInsets.only(top: 7),
-                  child: Text(
-                    'Rough capture · refine before running',
-                    style: TextStyle(fontSize: 12, color: GajalaColors.amber),
-                  ),
-                ),
-              if (j.blockedBy.isNotEmpty)
+              if (_hasResult(j))
                 Padding(
-                  padding: const EdgeInsets.only(top: 7),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.account_tree_outlined,
-                        size: 14,
-                        color: GajalaColors.amber,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Waiting for #${j.blockedBy.join(', #')}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: GajalaColors.amber,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              if (j.status == 'awaiting_input')
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Answer this in Alerts to continue →',
-                    style: TextStyle(fontSize: 12, color: GajalaColors.amber),
-                  ),
-                ),
-              if ((j.supervision['blocker']?.toString() ?? '').isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 7),
-                  child: Text(
-                    'Why paused: ${j.supervision['blocker']}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: GajalaColors.amber,
-                    ),
-                  ),
-                ),
-              if ((j.supervision['next_action']?.toString() ?? '').isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 5),
-                  child: Text(
-                    'Next: ${j.supervision['next_action']}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: pal.textDim),
-                  ),
-                ),
-              if (j.summary != null &&
-                  j.summary!.isNotEmpty &&
-                  j.status != 'awaiting_input')
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    j.status == 'failed'
-                        ? 'Why it failed: ${j.summary!}'
-                        : j.summary!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: pal.textDim),
+                  padding: const EdgeInsets.only(top: 12),
+                  child: WorkResultButton(
+                    result: j.result,
+                    onPressed: () =>
+                        showWorkResult(context, j.id, title: j.title),
                   ),
                 ),
             ],
@@ -1630,7 +1540,7 @@ Future<void> _addSheet(BuildContext context, WidgetRef ref) async {
                 ),
               ),
               const SizedBox(height: 14),
-              Text('New work order', style: Theme.of(ctx).textTheme.titleLarge),
+              Text('New task', style: Theme.of(ctx).textTheme.titleLarge),
               const SizedBox(height: 4),
               Text(
                 'Capture it quickly now, then let an agent refine it.',

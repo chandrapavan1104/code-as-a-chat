@@ -1,3 +1,4 @@
+import '../widgets/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api.dart';
@@ -39,7 +40,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
       await ref.read(configProvider.notifier).connect(url, token);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Connected — ${skills.length} skills live 🔥'),
+          SnackBar(content: Text('Connected — ${skills.length} skills available'),
               backgroundColor: GajalaColors.ok),
         );
       }
@@ -61,7 +62,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: 40),
-                const Icon(Icons.bolt, size: 56, color: GajalaColors.accent),
+                const GajalaMark(size: 72),
                 const SizedBox(height: 16),
                 Text('Gajala',
                     textAlign: TextAlign.center,
