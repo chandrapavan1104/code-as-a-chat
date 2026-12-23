@@ -37,7 +37,7 @@ class QuotedReply extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = sender == 'You' ? GajalaColors.green : GajalaColors.accent;
+    final accent = sender == 'You' ? context.tone(GajalaColors.green) : context.ink;
     final preview = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     return Semantics(
       button: onTap != null,
@@ -45,7 +45,7 @@ class QuotedReply extends StatelessWidget {
           ? 'Quoted message from $sender'
           : 'Go to quoted message from $sender',
       child: Material(
-        color: context.pal.bg.withValues(alpha: .45),
+        color: context.pal.surfaceAlt,
         borderRadius: BorderRadius.circular(7),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

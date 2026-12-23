@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/gajala_indigo"/>
+    <foreground android:drawable="@mipmap/gajala_foreground"/>
+</adaptive-icon>

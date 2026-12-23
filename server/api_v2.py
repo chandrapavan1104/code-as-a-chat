@@ -813,7 +813,6 @@ def _codaur_report() -> dict:
         if cached and now - cached[0] <= _CODAUR_CACHE_SECONDS:
             return cached[1]
         try:
-            claude_quota.refresh(str(cfg.REPO_DIR))
             result = subprocess.run(
                 ["codaur", "--provider", "all", "--json"],
                 capture_output=True, text=True, timeout=60,
@@ -838,14 +837,18 @@ def _codaur_report() -> dict:
 
 
 @router.get("/usage")
-def usage(response: Response):
+def usage(response: Response, background_quota: bool = False):
     # Usage is inherently live data. Do not let a client or reverse proxy serve
     # an earlier Codaur report when Gajala polls this endpoint.
     response.headers["Cache-Control"] = "no-store"
     if shutil.which("codaur") is None:
         raise HTTPException(503, "codaur not installed")
     try:
+        pending = claude_quota.request_refresh(str(cfg.REPO_DIR))
         data = _codaur_report()
+        # Older clients and the widget receive a single response per refresh.
+        if pending and not background_quota:
+            pending.join(timeout=8)
     except Exception as e:
         raise HTTPException(502, f"codaur failed: {e}") from e
 
@@ -860,9 +863,14 @@ def usage(response: Response):
             continue
         snap = rep.get("latestRateLimitSnapshot") or {}
         totals = rep.get("totals") or {}
-        quota_meta = claude_quota.metadata() if provider == 'claude' else {}
-        if quota_meta.get('quota_stale'):
-            rep = {**rep, 'limitUsage': [], 'latestRateLimitSnapshot': {}}
+        quota_meta = {}
+        if provider == "claude":
+            # Pair both percentages and their timestamp from a single capture,
+            # even if it landed after the cached Codaur CLI report.
+            current = claude_quota.snapshot()
+            quota_meta = claude_quota.metadata(current)
+            limits = claude_quota.windows(current[0]) if current[2] else []
+            rep = {**rep, "limitUsage": limits, "latestRateLimitSnapshot": {}}
         primary_pct, secondary_pct = _rate_pcts(rep)
         providers.append({
             **quota_meta,
@@ -884,7 +892,7 @@ def usage(response: Response):
     # Hide providers with no signal at all (unused engines) so the screen shows
     # only the ones you actually run. Keep everything if nothing has data.
     def _has_signal(p: dict) -> bool:
-        return (p["primary_pct"] is not None or p["secondary_pct"] is not None
+        return (p.get("quota_stale") or p["primary_pct"] is not None or p["secondary_pct"] is not None
                 or bool(p["today_tokens"]) or bool(p["total_tokens"])
                 or (p["threads"] or 0) > 0 or (p["events"] or 0) > 0)
 

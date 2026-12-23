@@ -1,3 +1,4 @@
+import '../widgets/brand.dart';
 import '../widgets/quick_access.dart';
 import 'dart:async';
 import 'dart:io';
@@ -425,8 +426,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           child: ListView(
             shrinkWrap: true,
             children: [
+              ListTile(title:Text('Conversations',style:Theme.of(context).textTheme.titleLarge),
+                subtitle:const Text('Each chat keeps its own messages. Several chats can use the same project folder.')),
               for (final item in items)
                 ListTile(
+                  leading:Icon(item['legacy']==true ? Icons.folder_outlined : Icons.chat_bubble_outline),
+                  selected:item['session_id']==_sid,
                   title: Text(item['title']?.toString() ?? 'Conversation'),
                   subtitle: Text(item['project']?.toString() ?? 'No project'),
                   onTap: () => Navigator.pop(context, item),
@@ -754,7 +759,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     return Scaffold(
       appBar: AppBar(
-        title: _buildTitle(context),
+        titleSpacing:12,
+        toolbarHeight:MediaQuery.textScalerOf(context).scale(36).clamp(56,88).toDouble(),
+        title: Row(children:[
+          if(widget.command=='shell' && MediaQuery.sizeOf(context).width>=356)...[
+            const GajalaMark(size:34), const SizedBox(width:9)],
+          Expanded(child:_buildTitle(context)),
+        ]),
         actions: [
           if (widget.command != 'shell') const QuickAccessButton(),
           if (widget.command == 'shell')
@@ -1157,8 +1168,8 @@ class _Bubble extends StatelessWidget {
                 text: presentation.body,
                 api: isUser ? null : api,
                 style: TextStyle(
-                  color: isError ? GajalaColors.danger : context.pal.text,
-                  height: 1.35,
+                  color: isUser ? Colors.white : isError ? Theme.of(context).colorScheme.error : context.pal.text,
+                  fontSize:15, height: 1.46,
                 ),
               ),
             if (m.moveTo != null && onMove != null) ...[
@@ -1674,6 +1685,10 @@ class ChatContextSheetState extends State<ChatContextSheet> {
                   ),
                 ),
               ),
+              Text('Project & model',style:Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height:6),
+              Text('A project is a folder on your Mac. Selecting one opens its project chat. You can return to this thread from Conversations.',style:Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height:18),
               _projectField(pal),
               const SizedBox(height: 14),
               _dropdown<String>(

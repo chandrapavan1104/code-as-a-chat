@@ -59,6 +59,18 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
+**Gajala design and Codaur preview.** Shared light/dark surfaces, bundled
+Plus Jakarta Sans, a speech-bubble G launcher mark and high-contrast outgoing
+messages unify Chat, Notes, Work, Alerts, Settings and Codaur. Conversation
+history and the Mac project picker now explain what each selection changes.
+Codaur requests background Claude quota refresh, displays stale and sign-in
+states and reads both percentages from the same native capture. Older clients
+wait up to eight seconds for the shared refresh. The existing live login was
+restored separately. Preview only, pending release and phone verification.
+Sample screens are in `docs/previews/gajala-style/` and can be regenerated
+with `flutter test --dart-define=DESIGN_PREVIEW=/absolute/output test/design_test.dart`
+from clients/gajala. Run `flutter test tool/render_brand.dart` for launcher icons.
+
 
 **Phone navigation (December 23).** Tools replaces Library in the
 same tab. Chats displays the first four available pins when the keyboard is
@@ -820,6 +832,13 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- **Gajala design preview** — Added note search and filters, clearer queue
+  status and result actions, grouped settings, unread and reply filters,
+  shared typography and branding. Coalesced Claude quota refreshes, guarded
+  incomplete native displays and retained zero readings. See the design
+  fixtures in `clients/gajala/test/design_test.dart` and server quota tests.
+
 
 - December 23 — Published navigation build 1798058174 for all three Android
   architectures. Verified signing continuity and saved the previous APK.

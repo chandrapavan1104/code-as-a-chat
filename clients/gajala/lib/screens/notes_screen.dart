@@ -1,3 +1,4 @@
+import '../widgets/screen_parts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api.dart';
@@ -6,6 +7,15 @@ import '../core/state.dart';
 import '../core/theme.dart';
 
 const _kinds = ['all', 'bug', 'feature', 'idea', 'todo', 'question', 'note'];
+const _names = {
+  'all': 'All types',
+  'todo': 'To-do',
+  'bug': 'Bug',
+  'feature': 'Feature',
+  'idea': 'Idea',
+  'note': 'Note',
+  'question': 'Question',
+};
 const _kindColor = {
   'bug': GajalaColors.danger,
   'feature': GajalaColors.accent,
@@ -25,6 +35,7 @@ class NotesScreen extends ConsumerStatefulWidget {
 
 class _NotesScreenState extends ConsumerState<NotesScreen> {
   String _filter = 'all';
+  String _query = '';
   String _tabFilter = 'open'; // open | closed
 
   @override
@@ -42,78 +53,123 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final notesAsync = ref.watch(notesProvider(_tabFilter));
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Brain Dump'),
+        title: const Text('Notes'),
         actions: [
-          IconButton(
-            tooltip: 'New brain dump',
+          IconButton.filled(
+            tooltip: 'New note',
             onPressed: () => _addDialog(context),
-            icon: const Icon(Icons.add),
+            icon: Icon(
+              Icons.add,
+              color: Theme.of(context).colorScheme.onPrimary,
+            ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 12),
         ],
       ),
       body: Column(
         children: [
-          // Tabs: Open / Closed
-          SizedBox(
-            height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              children: ['open', 'closed']
-                  .map(
-                    (tab) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(tab == 'open' ? 'Open' : 'Closed'),
-                        selected: _tabFilter == tab,
-                        onSelected: (_) => setState(() => _tabFilter = tab),
-                        selectedColor: GajalaColors.accentDim,
-                      ),
-                    ),
-                  )
-                  .toList(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+              decoration: const InputDecoration(
+                hintText: 'Search notes',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
             ),
           ),
-          // Kind filters
-          SizedBox(
-            height: 48,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: _kinds
-                  .map(
-                    (k) => Padding(
-                      padding: const EdgeInsets.only(right: 8, top: 8),
-                      child: ChoiceChip(
-                        label: Text(k == 'all' ? 'All' : '${k}s'),
-                        selected: _filter == k,
-                        onSelected: (_) => setState(() => _filter = k),
-                        selectedColor: GajalaColors.accentDim,
-                      ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final key in ['open', 'closed'])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              showCheckmark: false,
+                              label: Text(key == 'open' ? 'Open' : 'Closed'),
+                              selected: _tabFilter == key,
+                              onSelected: (_) =>
+                                  setState(() => _tabFilter = key),
+                            ),
+                          ),
+                      ],
                     ),
-                  )
-                  .toList(),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Filter by type',
+                  initialValue: _filter,
+                  onSelected: (k) => setState(() => _filter = k),
+                  itemBuilder: (_) => [
+                    for (final k in _kinds)
+                      PopupMenuItem(value: k, child: Text(_names[k]!)),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.tune_rounded, color: context.ink, size: 19),
+                        const SizedBox(width: 6),
+                        Text(
+                          _names[_filter]!,
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
             child: notesAsync.when(
               data: (notes) {
-                final shown = _filter == 'all'
-                    ? notes
-                    : notes.where((n) => n.kind == _filter).toList();
-                if (shown.isEmpty) {
-                  return Center(
-                    child: Text(
-                      'No notes here ra 🍃',
-                      style: TextStyle(color: context.pal.textDim),
-                    ),
+                final shown = notes
+                    .where(
+                      (n) =>
+                          (_filter == 'all' || n.kind == _filter) &&
+                          '${n.title} ${n.body} ${n.project ?? ''} ${n.tags ?? ''}'
+                              .toLowerCase()
+                              .contains(_query),
+                    )
+                    .toList();
+                final filtered = _query.isNotEmpty || _filter != 'all';
+                if (shown.isEmpty)
+                  return ListView(
+                    children: [
+                      EmptyPanel(
+                        Icons.sticky_note_2_outlined,
+                        filtered
+                            ? 'No matching notes'
+                            : _tabFilter == 'open'
+                            ? 'No open notes'
+                            : 'No closed notes',
+                        filtered
+                            ? 'Try another word or change the type.'
+                            : _tabFilter == 'open'
+                            ? 'Tap + to capture an idea or a task.'
+                            : 'Notes you close will appear here.',
+                      ),
+                    ],
                   );
-                }
                 return RefreshIndicator(
-                  onRefresh: () async => ref.invalidate(notesProvider),
+                  onRefresh: () async =>
+                      ref.invalidate(notesProvider(_tabFilter)),
                   child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     itemCount: shown.length,
                     itemBuilder: (_, i) => _NoteCard(shown[i], ref),
                   ),
@@ -142,7 +198,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       builder: (c) => StatefulBuilder(
         builder: (c, setLocal) => AlertDialog(
           backgroundColor: context.pal.surface,
-          title: const Text('New brain dump'),
+          scrollable: true,
+          title: const Text('New note'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -165,7 +222,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 children: ['bug', 'feature', 'idea', 'todo', 'question']
                     .map(
                       (k) => ChoiceChip(
-                        label: Text(k),
+                        label: Text(_names[k]!),
                         selected: kind == k,
                         onSelected: (_) => setLocal(() => kind = k),
                       ),
@@ -181,7 +238,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Add'),
+              child: const Text('Save note'),
             ),
           ],
         ),
@@ -223,6 +280,7 @@ class _NoteCard extends StatelessWidget {
 
     return Dismissible(
       key: ValueKey(note.id),
+      direction: isClosed ? DismissDirection.none : DismissDirection.startToEnd,
       background: _swipeBg(
         Alignment.centerLeft,
         Icons.check,
@@ -252,63 +310,55 @@ class _NoteCard extends StatelessWidget {
         child: Column(
           children: [
             ListTile(
-              dense: true,
-              contentPadding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
-              visualDensity: const VisualDensity(vertical: -2),
-              leading: Container(width: 4, height: 40, color: color),
-              title: Text(
-                note.title,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: .2),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            note.kind,
-                            style: TextStyle(color: color, fontSize: 11),
-                          ),
+              contentPadding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      StatusTag(_names[note.kind] ?? note.kind, color),
+                      if (note.project?.isNotEmpty == true)
+                        Text(
+                          note.project!,
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        if (note.project != null) ...[
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              note.project!,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: context.pal.textDim,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (isClosed && note.closeReason != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        'Closed: ${note.closeReason}',
-                        style: TextStyle(
-                          color: context.pal.textDim,
-                          fontSize: 11,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    note.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ],
+              ),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (note.body.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        note.body,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  if (isClosed && note.closeReason != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Closed: ${note.closeReason}',
+                      style: TextStyle(
+                        color: context.pal.textDim,
+                        fontSize: 11,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
                   ],
-                ),
+                ],
               ),
               onTap: note.body.isEmpty
                   ? null
@@ -470,7 +520,7 @@ class _NoteCard extends StatelessWidget {
         title: const Text('Move to Tasks?'),
         content: const Text(
           'This creates a linked Draft work order for refinement and moves the '
-          'brain dump to Closed. Both remain recoverable.',
+          'note to Closed. Both remain recoverable.',
         ),
         actions: [
           TextButton(

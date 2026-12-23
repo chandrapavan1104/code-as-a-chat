@@ -9,6 +9,7 @@ def test_native_screen_requires_both_windows_and_accepts_zero():
     text = 'Current session\n 0% used\nResets 2:20pm\nCurrent week (all models)\n 5% used'
     assert claude_quota.parse_usage_screen(text) == {
         'five_hour': {'used_percentage': 0}, 'seven_day': {'used_percentage': 5}}
+    assert claude_quota.parse_usage_screen(text.replace('0% used', 'Loading')) is None
     assert claude_quota.parse_usage_screen('Current session 0% used') is None
     assert claude_quota.parse_usage_screen(text.replace('5%', '105%')) is None
 
@@ -49,3 +50,48 @@ def test_iso_reset_expiry_is_respected(monkeypatch):
     assert not api_v2._limit_is_current({'resetsAt': '1970-01-01T00:00:50Z'})
     assert api_v2._limit_is_current({'resetsAt': '1970-01-01T00:02:00Z'})
     assert not api_v2._limit_is_current({'resetsAt': 'invalid'})
+
+
+def test_missing_subscription_fails_before_opening_cli(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(claude_quota.shutil, "which", lambda _: "/fake/claude")
+    monkeypatch.setattr(claude_quota.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        stdout=b'{"loggedIn":false,"authMethod":"none"}'))
+    monkeypatch.setattr(claude_quota.subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(AssertionError()))
+    assert "claude auth login" in claude_quota._native_refresh(".")
+
+
+def test_quota_refresh_runs_once_and_never_mixes_cached_windows(monkeypatch):
+    import threading
+    from server import api_v2
+    from fastapi import Response
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def fake_refresh(_):
+        calls.append(True)
+        entered.set()
+        release.wait(5)
+    monkeypatch.setattr(claude_quota, 'refresh', fake_refresh)
+    monkeypatch.setattr(claude_quota, '_last_attempt', 0)
+    monkeypatch.setattr(claude_quota, '_worker', None)
+    monkeypatch.setattr(claude_quota, 'snapshot', lambda: ({}, None, False))
+    monkeypatch.setattr(api_v2.shutil, 'which', lambda _: '/fake/codaur')
+    monkeypatch.setattr(api_v2, '_codaur_report', lambda: {'reports': [
+        {'provider':'claude','limitUsage':[{'window':'5h','usedPercent':98}]},
+        {'provider':'codex','limitUsage':[{'window':'5h','usedPercent':15}]}]})
+    try:
+        first, other = api_v2.usage(Response(), background_quota=True)['providers']
+        assert entered.wait(1)
+        assert first['quota_refreshing'] and first['limits'] == []
+        assert other['primary_pct'] == 15
+        assert claude_quota.request_refresh('.') is claude_quota._worker
+        assert calls == [True]
+    finally:
+        release.set()
+        claude_quota._worker.join(2)
+    capture = {'rate_limits': {'five_hour': {'used_percentage':0}, 'seven_day':{'used_percentage':5}}}
+    monkeypatch.setattr(claude_quota,'snapshot',lambda: (capture,123,True))
+    current=api_v2.usage(Response())['providers'][0]
+    assert [bar['pct'] for bar in current['limits']] == [0,5]
+    assert current['quota_updated_at'] == 123 and not current['quota_stale']
