@@ -41,7 +41,7 @@ class QwenSkill(Skill):
         # Replay recent turns so Qwen follows the conversation. The app persists
         # each skill-tab turn under this session_id (main._persist_skill_turn).
         messages = [{"role": "system", "content": _SYSTEM}]
-        if session_id:
+        if session_id and not kwargs.get("context_included"):
             for turn in memory.get_recent(session_id, n=config.MEMORY_TURNS):
                 role = "assistant" if turn["role"] == "assistant" else "user"
                 messages.append({"role": role, "content": turn["content"]})

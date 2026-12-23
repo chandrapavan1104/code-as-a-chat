@@ -60,6 +60,18 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Project chat handoff (December 22).** An explicit project or matching
+session slug activates the project fallback. Automation and specialist skills
+still run first. An unmatched first decision passes the original request and
+compiled conversation to the selected engine, with its existing model and
+session binding. The backend answer returns without router rewriting. Auto
+honors the router's enabled backend choice or prefers Claude, Codex, then
+Gemini. Qwen remains chat-only. Protected playbooks, disabled pins and
+attempted tools cannot silently trigger fallback. Per-request measurement
+questions can skip the router, keeping quoted commands out of automation
+matching. This path asks the agent to investigate and still consumes backend
+tokens. See server/project_handoff.py and server/tests/test_project_handoff.py.
+
 **Progressive context and multilingual routing (December 22).** Exact
 automation routing now has a local nearest-example fallback for selected
 Telugu, Hindi and English phrases with deterministic action and target checks.
@@ -800,6 +812,12 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- December 22 — Route unmatched project turns to the selected backend.
+  Keep the original request in the trace without copying the context package.
+  Exclude the active message from historical retrieval and avoid duplicate
+  Qwen history. Added 15 handoff regressions including quoted automation,
+  native session reuse, disabled engines, timeout and specialist priority.
 
 - 2026-12-22 — **Progressive context.** Added selective ordinary chat
   history, focused tool loading, local multilingual command proposals,
