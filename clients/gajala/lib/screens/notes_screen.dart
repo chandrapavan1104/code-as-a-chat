@@ -307,129 +307,121 @@ class _NoteCard extends StatelessWidget {
       },
       child: Card(
         margin: const EdgeInsets.only(bottom: 8),
-        child: Column(
-          children: [
-            ListTile(
-              contentPadding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      StatusTag(_names[note.kind] ?? note.kind, color),
-                      if (note.project?.isNotEmpty == true)
-                        Text(
-                          note.project!,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+        child: InkWell(
+          onTap: note.body.isEmpty
+              ? null
+              : () => showDialog(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    backgroundColor: context.pal.surface,
+                    title: Text(note.title),
+                    content: SingleChildScrollView(
+                      child: SelectableText(note.body),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(c),
+                        child: const Text('Close'),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    note.title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
-              ),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (note.body.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        note.body,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  if (isClosed && note.closeReason != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Closed: ${note.closeReason}',
-                      style: TextStyle(
-                        color: context.pal.textDim,
-                        fontSize: 11,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              onTap: note.body.isEmpty
-                  ? null
-                  : () => showDialog(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        backgroundColor: context.pal.surface,
-                        title: Text(note.title),
-                        content: SingleChildScrollView(
-                          child: SelectableText(note.body),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(c),
-                            child: const Text('Close'),
-                          ),
+                ),
+
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 8, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          StatusTag(_names[note.kind] ?? note.kind, color),
+                          if (note.project?.isNotEmpty == true)
+                            Text(
+                              note.project!,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
                         ],
                       ),
                     ),
-            ),
-            // Action buttons based on status
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: _buildActions(context),
+                    if (isClosed)
+                      IconButton(
+                        tooltip: 'Reopen',
+                        icon: const Icon(Icons.unarchive_outlined, size: 21),
+                        onPressed: () => _reopen(context),
+                      )
+                    else ...[
+                      if (note.kind == 'todo' && note.queueJobId == null)
+                        IconButton(
+                          tooltip: 'Move to queue',
+                          color: Theme.of(context).colorScheme.primary,
+                          icon: const Icon(
+                            Icons.playlist_add_rounded,
+                            size: 24,
+                          ),
+                          onPressed: () => _convertToQueue(context),
+                        ),
+                      IconButton(
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.archive_outlined, size: 21),
+                        onPressed: () => _closeDialog(context),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        note.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (note.body.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            note.body,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      if (isClosed && note.closeReason != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Closed: ${note.closeReason}',
+                          style: TextStyle(
+                            color: context.pal.textDim,
+                            fontSize: 11,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
+
+                      if (note.queueJobId != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Queue #${note.queueJobId} · ${note.queueJobStatus ?? 'linked'}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
-  }
-
-  List<Widget> _buildActions(BuildContext context) {
-    if (note.status == 'closed') {
-      return [
-        OutlinedButton.icon(
-          icon: const Icon(Icons.undo, size: 16),
-          label: const Text('Reopen'),
-          onPressed: () => _reopen(context),
-        ),
-      ];
-    }
-
-    final actions = <Widget>[
-      if (note.queueJobId != null)
-        TextButton.icon(
-          icon: const Icon(Icons.task_alt, size: 16),
-          label: Text(
-            'Queue #${note.queueJobId} · ${note.queueJobStatus ?? 'linked'}',
-          ),
-          onPressed: null,
-        )
-      else if (note.kind == 'todo')
-        TextButton.icon(
-          icon: const Icon(Icons.arrow_forward, size: 16),
-          label: const Text('Move to queue'),
-          onPressed: () => _convertToQueue(context),
-        ),
-      TextButton.icon(
-        icon: const Icon(Icons.archive_outlined, size: 16),
-        label: const Text('Close'),
-        onPressed: () => _closeDialog(context),
-      ),
-    ];
-    return actions;
   }
 
   Future<void> _closeDialog(BuildContext context) async {
@@ -517,9 +509,9 @@ class _NoteCard extends StatelessWidget {
       context: context,
       builder: (c) => AlertDialog(
         backgroundColor: context.pal.surface,
-        title: const Text('Move to Tasks?'),
+        title: const Text('Move to queue?'),
         content: const Text(
-          'This creates a linked Draft work order for refinement and moves the '
+          'This creates a draft in Work and moves the '
           'note to Closed. Both remain recoverable.',
         ),
         actions: [

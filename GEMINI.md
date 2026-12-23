@@ -59,7 +59,8 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
-**Gajala design and Codaur preview.** Shared light/dark surfaces, bundled
+**Gajala design and Codaur preview.** Notes now places Move to queue, Close
+and Reopen in the card header with long-press tooltips. Shared light/dark surfaces, bundled
 Plus Jakarta Sans, a speech-bubble G launcher mark and high-contrast outgoing
 messages unify Chat, Notes, Work, Alerts, Settings and Codaur. Conversation
 history and the Mac project picker now explain what each selection changes.
@@ -832,6 +833,10 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- **Compact Notes cards** — Removed the action footer and kept confirmation
+  dialogs and linked queue status. All 13 design checks passed. Rebuild the
+  Android preview to include this change.
 
 - **Gajala design preview** — Added note search and filters, clearer queue
   status and result actions, grouped settings, unread and reply filters,

@@ -246,6 +246,24 @@ void main() {
           expect(contrast, greaterThan(4.5));
         }
         if (entry.key == 'notes') {
+          expect(find.text('Move to queue'), findsNothing);
+          for (final (label, title) in [
+            ('Move to queue', 'Move to queue?'),
+            ('Close', 'Close note'),
+          ]) {
+            final action = find.byTooltip(label).first;
+            expect(
+              tester.getCenter(action).dy,
+              lessThan(
+                tester.getTopLeft(find.text('Test the new voice shortcuts')).dy,
+              ),
+            );
+            await tester.tap(action);
+            await tester.pumpAndSettle();
+            expect(find.text(title), findsOneWidget);
+            await tester.tap(find.text('Cancel'));
+            await tester.pumpAndSettle();
+          }
           await tester.enterText(find.byType(TextField), 'playlist');
           await tester.pumpAndSettle();
           expect(find.text('Weekend playlist'), findsOneWidget);
