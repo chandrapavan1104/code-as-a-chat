@@ -31,9 +31,16 @@ home confirmations and upload review remain in their existing screens.
 237 Flutter tests passed, including narrow and enlarged text layouts,
 search, shortcut persistence, offline fallback, keyboard visibility and
 draft restoration. Check one-handed reach and text wrapping on the phone
-before publishing.
+during phone acceptance.
 
 The previews use Flutter widgets with sample content and Roboto test fonts.
 They omit Android system bars. The installed theme uses Inter.
 
 [Chat shortcuts](previews/chat-shortcuts.png) · [Tools](previews/tools-light.png) · [Dark Tools](previews/tools-dark.png)
+
+## Release
+
+Build 1798058174 replaced 1797271371 through the existing Android updater.
+The signing certificate matched. Both authenticated version endpoints returned
+the new build. The full 168,072,878-byte download matched the local APK.
+The previous APK and manifest are backed up in `~/.codeasachat/backups/apk-1797271371`.
