@@ -59,7 +59,7 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
-**Gajala design and Codaur preview.** Notes now places Move to queue, Close
+**Gajala design and Codaur release 1798061185.** Notes now places Move to queue, Close
 and Reopen in the card header with long-press tooltips. Shared light/dark surfaces, bundled
 Plus Jakarta Sans, a speech-bubble G launcher mark and high-contrast outgoing
 messages unify Chat, Notes, Work, Alerts, Settings and Codaur. Conversation
@@ -67,7 +67,7 @@ history and the Mac project picker now explain what each selection changes.
 Codaur requests background Claude quota refresh, displays stale and sign-in
 states and reads both percentages from the same native capture. Older clients
 wait up to eight seconds for the shared refresh. The existing live login was
-restored separately. Preview only, pending release and phone verification.
+restored separately. Check the deployment ledger and /api/appversion for rollout status. Physical phone verification remains pending.
 Sample screens are in `docs/previews/gajala-style/` and can be regenerated
 with `flutter test --dart-define=DESIGN_PREVIEW=/absolute/output test/design_test.dart`
 from clients/gajala. Run `flutter test tool/render_brand.dart` for launcher icons.
@@ -835,8 +835,8 @@ paths, git branch and remote, and a failed switch fails loudly.
 ## Changelog (most recent first)
 
 - **Compact Notes cards** — Removed the action footer and kept confirmation
-  dialogs and linked queue status. All 13 design checks passed. Rebuild the
-  Android preview to include this change.
+  dialogs and linked queue status. All 13 design checks passed. Android build
+  1798061185 includes these changes and the Codaur redesign.
 
 - **Gajala design preview** — Added note search and filters, clearer queue
   status and result actions, grouped settings, unread and reply filters,
