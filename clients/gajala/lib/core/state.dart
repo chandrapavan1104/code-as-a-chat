@@ -137,14 +137,22 @@ final unreadCountProvider = FutureProvider<int>((ref) async {
 /// home screen shows what you actually use instead of every skill that exists.
 class FavoritesNotifier extends StateNotifier<List<String>> {
   FavoritesNotifier() : super(const []) {
-    Storage.favorites().then((v) => state = v);
+    Storage.favorites().then((v) {
+      if (mounted && !_edited) {
+        state = (v ?? defaults).map((id) => switch (id) {
+          'model' => 'projects', 'device' => 'phone', _ => id,
+        }).toSet().toList();
+      }
+    }).catchError((Object _) {
+      if (mounted && !_edited) state = defaults;
+    });
   }
 
-  /// Seeded once on first run so home isn't empty before you pin anything.
-  /// Order matters: the first four become the big cards on home.
-  static const defaults = ['usage', 'notes', 'projects', 'ports', 'sysmon', 'sessions'];
+  bool _edited = false;
+  static const defaults = ['home', 'terminal', 'trade', 'filemanager'];
 
   Future<void> _persist(List<String> v) async {
+    _edited = true;
     state = v;
     await Storage.setFavorites(v);
   }
@@ -155,19 +163,15 @@ class FavoritesNotifier extends StateNotifier<List<String>> {
       ? (List.of(state)..remove(name))
       : [...state, name]);
 
-  /// [newIndex] is already adjusted for the removed item (onReorderItem).
-  Future<void> reorder(int oldIndex, int newIndex) async {
-    final v = List.of(state);
-    v.insert(newIndex.clamp(0, v.length - 1), v.removeAt(oldIndex));
-    await _persist(v);
+  /// Move only the visible pins. Preserve skills temporarily missing offline.
+  Future<void> reorderVisible(List<String> ids, int from, int to) {
+    final next = List.of(ids);
+    next.insert(to, next.removeAt(from));
+    final order = next.iterator;
+    return _persist([for (final id in state)
+      if (ids.contains(id) && order.moveNext()) order.current else id]);
   }
 
-  /// First run: adopt the defaults that actually exist on this server.
-  Future<void> seedIfEmpty(List<String> available) async {
-    if (state.isNotEmpty) return;
-    final seed = defaults.where(available.contains).toList();
-    if (seed.isNotEmpty) await _persist(seed);
-  }
 }
 
 final favoritesProvider =
