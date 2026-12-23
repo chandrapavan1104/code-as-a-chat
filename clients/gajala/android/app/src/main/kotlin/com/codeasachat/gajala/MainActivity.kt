@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 // FragmentActivity: required by local_auth's biometric prompt (app lock).
 class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
+    private val replyPlayer = ReplyPlayer()
     private var pendingAssist = false
     private var pendingEnable: MethodChannel.Result? = null
     private var device: DeviceActions? = null
@@ -39,6 +40,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onPause() {
+        replyPlayer.stop()
         wakeEnrollment?.cancel()
         if (visible === this) visible = null
         super.onPause()
@@ -48,6 +50,7 @@ class MainActivity : FlutterFragmentActivity() {
         // Swiping Gajala away mid-voice-turn kills the Dart side that would have
         // released its mic hold; don't leave hands-free paused forever.
         if (isFinishing) WakeWordService.hold(false)
+        replyPlayer.stop()
         phoneActions?.cancelPending()
         phoneActions = null
         super.onDestroy()
@@ -181,6 +184,16 @@ class MainActivity : FlutterFragmentActivity() {
                     else EverydayVoice(this).execute(command, {
                         visible === this && !LockedVoice.locked(this)
                     }) { reply -> result.success(reply) }
+                }
+                "stopReply" -> {
+                    replyPlayer.stop()
+                    result.success(null)
+                }
+                "playReply" -> {
+                    val bytes = call.arguments as? ByteArray
+                    if (visible !== this || LockedVoice.locked(this)) result.success(true)
+                    else if (bytes == null || bytes.isEmpty()) result.success(false)
+                    else replyPlayer.play(bytes, result)
                 }
                 "saveVoice" -> {
                     LockedVoice.prefs(this).edit().putString("voice", call.arguments as? String).apply()

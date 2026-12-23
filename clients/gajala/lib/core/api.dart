@@ -47,6 +47,17 @@ class GajalaApi {
         ),
       );
 
+  Future<Uint8List?> speech(String voice, String text, String? runId, CancelToken cancel) async {
+    final r = await _dio.post<List<int>>('/api/voice/speech',
+      data: {'voice': voice, 'text': text, 'run_id': runId},
+      options: Options(responseType: ResponseType.bytes, followRedirects: false,
+        receiveTimeout: const Duration(seconds: 8)),
+      cancelToken: cancel);
+    if (r.statusCode != 200 || r.headers.value('content-type') != 'audio/wav' ||
+        r.data == null || r.data!.length > 3000000 || r.data!.length < 44) return null;
+    return Uint8List.fromList(r.data!);
+  }
+
   String _skillPath(String path) {
     if (!path.startsWith('/api/') ||
         path.contains('..') ||

@@ -59,6 +59,18 @@ user already uses talk to the outside.
   avoid duplicate-uvicorn races.
 
 ## Current State
+**Reply voices · Android 1798063100.** Settings → Voice and wake word offers
+Orus by default, Charon, Puck and Offline only. Play previews locally without
+saving. The previous Android voice remains the lock-screen and fallback voice.
+The authenticated /api/voice/speech endpoint uses the existing Mac Gemini key
+and Gemini 3.8 Flash TTS for short, matching standalone Gemini answers and a
+small allowlist of fixed phrases. Only fixed phrases are cached in memory.
+Orus flashlight-on audio ships locally. Private conversations, tool results
+outside that list, calls and offline replies use Android. Quota, timeout or
+invalid audio falls back to local speech. The free key reported 10 requests
+per day during testing. Verify availability before relying on cloud speech.
+Physical phone playback remains an acceptance check.
+
 **Gajala design and Codaur release 1798061185.** Notes now places Move to queue, Close
 and Reopen in the card header with long-press tooltips. Shared light/dark surfaces, bundled
 Plus Jakarta Sans, a speech-bubble G launcher mark and high-contrast outgoing
@@ -833,6 +845,12 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- **Reply voices (1798063100)** — Added three bundled previews, a persistent
+  selection independent of Android TTS, guarded Gemini speech, in-memory
+  Android playback and cancellation. Tests cover voice changes, stale replies,
+  private content, quota errors, cached phrases and offline fallback.
+
 
 - **Compact Notes cards** — Removed the action footer and kept confirmation
   dialogs and linked queue status. All 13 design checks passed. Android build

@@ -544,7 +544,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!spoken || wasBusy || !await Voice.instance.speakReplies()) return;
     final msgs = ref.read(chatControllerProvider(key)).messages.skip(before);
     final replies = msgs.where((m) => m.role == 'bot');
-    if (replies.isNotEmpty) await Voice.instance.speak(replies.last.text);
+    if (mounted && replies.isNotEmpty) {
+      await Voice.instance.speak(
+        replies.last.text,
+        api: ref.read(apiProvider),
+        runId: replies.last.runId,
+      );
+    }
   }
 
   /// A choice tapped on a question card is sent as the next message.
