@@ -1,3 +1,4 @@
+import '../widgets/quick_access.dart';
 import '../core/app_lock.dart';
 import 'phone_abilities_screen.dart';
 import 'dart:async';
@@ -61,7 +62,7 @@ class DashboardScreen extends ConsumerWidget {
                 .push(MaterialPageRoute(builder: (_) => const MacScreen())),
           ),
           // Everything else hides behind the overflow.
-          _OverflowMenu(skills.valueOrNull ?? const []),
+          const _OverflowMenu(),
           const SizedBox(width: 4),
         ],
       ),
@@ -156,8 +157,7 @@ class _AskHero extends StatelessWidget {
 
 /// Overflow: the long tail of skills + settings, out of the way.
 class _OverflowMenu extends ConsumerWidget {
-  final List<Skill> skills;
-  const _OverflowMenu(this.skills);
+  const _OverflowMenu();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -171,7 +171,7 @@ class _OverflowMenu extends ConsumerWidget {
       onSelected: (v) {
         switch (v) {
           case 'all':
-            showAllSkillsSheet(context, skills);
+            showTools(context);
             break;
           case 'skills':
             Navigator.of(context)
@@ -207,7 +207,7 @@ class _OverflowMenu extends ConsumerWidget {
             value: 'all',
             child: ListTile(
                 dense: true, contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.apps, size: 20), title: Text('All skills'))),
+                leading: Icon(Icons.apps, size: 20), title: Text('All tools'))),
         const PopupMenuItem(
             value: 'skills',
             child: ListTile(
@@ -401,27 +401,13 @@ const _hints = {
 
 /// Home features: your top pins get big colour-coded cards with live context;
 /// the rest ride along as small chips. Order comes from your pins.
-class _Features extends ConsumerStatefulWidget {
+class _Features extends ConsumerWidget {
   final List<Skill> all;
   const _Features(this.all);
   @override
-  ConsumerState<_Features> createState() => _FeaturesState();
-}
-
-class _FeaturesState extends ConsumerState<_Features> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(favoritesProvider.notifier)
-          .seedIfEmpty(widget.all.map((s) => s.name).toList());
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final favs = ref.watch(favoritesProvider);
-    final byName = {for (final s in widget.all) s.name: s};
+    final byName = {for (final s in all) s.name: s};
     final pinned = [for (final n in favs) if (byName[n] != null) byName[n]!];
     final big = pinned.take(4).toList();
     final rest = pinned.skip(4).toList();
@@ -432,7 +418,7 @@ class _FeaturesState extends ConsumerState<_Features> {
           crossAxisCount: 2, shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 1.42,
-          children: [for (final s in big) _FeatureCard(s, widget.all)],
+          children: [for (final s in big) _FeatureCard(s)],
         ),
       if (rest.isNotEmpty) ...[
         const SizedBox(height: 14),
@@ -444,13 +430,13 @@ class _FeaturesState extends ConsumerState<_Features> {
             itemCount: rest.length + 1,
             separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (_, i) => i == rest.length
-                ? _MoreChip(widget.all)
+                ? const _MoreChip()
                 : _SkillChip(rest[i]),
           ),
         ),
       ] else ...[
         const SizedBox(height: 14),
-        Align(alignment: Alignment.centerLeft, child: _MoreChip(widget.all)),
+        Align(alignment: Alignment.centerLeft, child: const _MoreChip()),
       ],
     ]);
   }
@@ -459,8 +445,7 @@ class _FeaturesState extends ConsumerState<_Features> {
 /// Large, tinted, colour-coded — with a line of live context where it's cheap.
 class _FeatureCard extends ConsumerWidget {
   final Skill skill;
-  final List<Skill> all;
-  const _FeatureCard(this.skill, this.all);
+  const _FeatureCard(this.skill);
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = GajalaColors.forSkill(skill.name);
@@ -471,7 +456,7 @@ class _FeatureCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(18),
         onTap: () => Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => screenForSkill(skill))),
-        onLongPress: () => showAllSkillsSheet(context, all),
+        onLongPress: () => showTools(context),
         child: Ink(
           decoration: BoxDecoration(
             color: c.withValues(alpha: .13),
@@ -551,8 +536,7 @@ class _SkillChip extends StatelessWidget {
 }
 
 class _MoreChip extends StatelessWidget {
-  final List<Skill> all;
-  const _MoreChip(this.all);
+  const _MoreChip();
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
@@ -561,13 +545,13 @@ class _MoreChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: () => showAllSkillsSheet(context, all),
+        onTap: () => showTools(context),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.apps, size: 15, color: pal.textDim),
             const SizedBox(width: 7),
-            Text('All skills',
+            Text('All tools',
                 style: TextStyle(
                     fontSize: 12.5, fontWeight: FontWeight.w600, color: pal.textDim)),
           ]),
@@ -575,94 +559,6 @@ class _MoreChip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// One sheet for the long tail: reorder your pins, pin/unpin anything, or jump
-/// straight into a skill.
-void showAllSkillsSheet(BuildContext context, List<Skill> all) {
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: context.pal.surface,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-    builder: (sheetCtx) => Consumer(builder: (c, ref, _) {
-      final favs = ref.watch(favoritesProvider);
-      final byName = {for (final s in all) s.name: s};
-      final pinned = [for (final n in favs) if (byName[n] != null) byName[n]!];
-      final rest = all.where((s) => !favs.contains(s.name)).toList();
-      return SafeArea(
-        child: DraggableScrollableSheet(
-          initialChildSize: .75, minChildSize: .4, maxChildSize: .95,
-          expand: false,
-          builder: (_, scrollCtl) => ListView(
-            controller: scrollCtl,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-            children: [
-              Center(
-                child: Container(
-                  width: 36, height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                      color: c.pal.textDim, borderRadius: BorderRadius.circular(2)),
-                ),
-              ),
-              Row(children: [
-                Text('Pinned', style: Theme.of(c).textTheme.titleMedium),
-                const Spacer(),
-                Text('drag to reorder · first 4 are cards',
-                    style: Theme.of(c).textTheme.bodySmall),
-              ]),
-              const SizedBox(height: 6),
-              ReorderableListView(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                onReorderItem: (a, b) =>
-                    ref.read(favoritesProvider.notifier).reorder(a, b),
-                children: [
-                  for (final s in pinned)
-                    ListTile(
-                      key: ValueKey(s.name),
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(_icons[s.name] ?? Icons.bolt,
-                          color: GajalaColors.forSkill(s.name), size: 20),
-                      title: Text(_labelFor(s)),
-                      trailing: IconButton(
-                        icon: Icon(Icons.push_pin, size: 18, color: GajalaColors.accent),
-                        onPressed: () =>
-                            ref.read(favoritesProvider.notifier).toggle(s.name),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text('Everything else', style: Theme.of(c).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              for (final s in rest)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(_icons[s.name] ?? Icons.bolt,
-                      color: GajalaColors.forSkill(s.name), size: 20),
-                  title: Text(_labelFor(s)),
-                  subtitle: Text(_hints[s.name] ?? s.description,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: IconButton(
-                    icon: Icon(Icons.push_pin_outlined, size: 18, color: c.pal.textDim),
-                    onPressed: () =>
-                        ref.read(favoritesProvider.notifier).toggle(s.name),
-                  ),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    Navigator.of(context)
-                        .push(MaterialPageRoute(builder: (_) => screenForSkill(s)));
-                  },
-                ),
-            ],
-          ),
-        ),
-      );
-    }),
-  );
 }
 
 /// Ambient system info — a slim strip at the bottom, not a headline card.

@@ -66,10 +66,10 @@ class Storage {
   }
 
   /// Skill tiles pinned to the home screen, in display order.
-  /// Empty list = never set, so the dashboard seeds a sensible default.
-  static Future<List<String>> favorites() async {
+  /// Preserve an intentionally empty selection across restarts.
+  static Future<List<String>?> favorites() async {
     final raw = await _s.read(key: _kFavs);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null) return null;
     return raw.split(',').where((s) => s.isNotEmpty).toList();
   }
 

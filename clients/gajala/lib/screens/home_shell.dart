@@ -10,7 +10,7 @@ import 'tasks_screen.dart';
 import 'trading_screen.dart';
 import 'work_result_screen.dart';
 
-/// The app shell: Chats / Work / Library / Alerts as a persistent bottom nav. An
+/// The app shell: Chats / Work / Tools / Alerts as a persistent bottom nav. An
 /// IndexedStack keeps each tab's state alive across switches. The Alerts icon
 /// carries a live unread badge. Push taps flip to the right tab via the hooks
 /// wired in main.dart (onOpenTasks / onOpenNotifications).
@@ -24,6 +24,7 @@ class HomeShellState extends ConsumerState<HomeShell> {
   int _index = 0;
 
   void go(int i) {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (mounted) setState(() => _index = i);
   }
 
@@ -77,6 +78,7 @@ class HomeShellState extends ConsumerState<HomeShell> {
         ),
       ),
       bottomNavigationBar: NavigationBar(
+        height: 68,
         selectedIndex: _index,
         onDestinationSelected: go,
         destinations: [
@@ -93,7 +95,7 @@ class HomeShellState extends ConsumerState<HomeShell> {
           const NavigationDestination(
             icon: Icon(Icons.grid_view_outlined),
             selectedIcon: Icon(Icons.grid_view),
-            label: 'Library',
+            label: 'Tools',
           ),
           NavigationDestination(
             icon: Badge.count(

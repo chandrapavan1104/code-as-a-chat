@@ -653,15 +653,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(widget.title),
+              Flexible(
+                child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
               const SizedBox(width: 3),
               const Icon(Icons.expand_more, size: 18),
             ],
           ),
           Text(
             _dir == null
-                ? 'tap to set context'
+                ? 'Choose project'
                 : '$_dir · ${_modelLabel(_model)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w400,
@@ -752,7 +756,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       appBar: AppBar(
         title: _buildTitle(context),
         actions: [
-          const QuickAccessButton(),
+          if (widget.command != 'shell') const QuickAccessButton(),
           if (widget.command == 'shell')
             IconButton(
               tooltip: 'Conversations',
@@ -781,6 +785,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ),
       body: Column(
         children: [
+          if (widget.command == 'shell') const ChatShortcuts(),
           Expanded(
             child: ListView.builder(
               controller: _scroll,

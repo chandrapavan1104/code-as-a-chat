@@ -60,6 +60,14 @@ user already uses talk to the outside.
 
 ## Current State
 
+**Phone navigation (December 23).** Tools replaces Library in the
+same tab. Chats displays the first four available pins when the keyboard is
+closed. Search, pinned order and the quick access sheet share one catalog.
+Saved pins survive offline operation. The earlier dashboard remains under
+Overview. 237 Flutter tests passed. Signed build 1798058174 is published. The local and
+Tailscale updater APIs and full download digest passed. Physical phone
+acceptance remains pending. See `docs/phone-navigation.md`.
+
 **Project chat handoff (December 22).** An explicit project or matching
 session slug activates the project fallback. Automation and specialist skills
 still run first. An unmatched first decision passes the original request and
@@ -812,6 +820,13 @@ progress, so what you watch is what you can reopen. Projects lists show real
 paths, git branch and remote, and a failed switch fails loudly.
 
 ## Changelog (most recent first)
+
+- December 23 — Published navigation build 1798058174 for all three Android
+  architectures. Verified signing continuity and saved the previous APK.
+
+- December 23 — Consolidated Library, Quick access and the dashboard skill
+  picker into searchable Tools. Added customizable Chat shortcuts, alias
+  search and offline recovery. Kept the existing screen routes and guards.
 
 - December 22 — Route unmatched project turns to the selected backend.
   Keep the original request in the trace without copying the context package.
